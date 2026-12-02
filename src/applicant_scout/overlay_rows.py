@@ -194,13 +194,6 @@ def mplus_key_level(entry: object) -> int:
     return positive_int(entry.get("key_level"))
 
 
-def highest_mplus_key_level(breakdown: Iterable[object]) -> int:
-    highest = 0
-    for entry in breakdown:
-        highest = max(highest, mplus_key_level(entry))
-    return highest
-
-
 def sort_rows_by_value(
     rows: Iterable[Applicant],
     *,

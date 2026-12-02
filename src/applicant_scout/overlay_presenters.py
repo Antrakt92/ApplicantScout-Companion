@@ -493,19 +493,6 @@ def raid_parse_segments_html(segments: list[object]) -> str:
     return "&nbsp;".join(parts)
 
 
-def mplus_breakdown_all_single_run(breakdown: Iterable[object]) -> bool:
-    seen_valid = False
-    for entry in breakdown:
-        if not isinstance(entry, dict):
-            continue
-        if safe_percent(entry.get("parse_percent")) is None:
-            continue
-        seen_valid = True
-        if mplus_run_count(entry) != 1:
-            return False
-    return seen_valid
-
-
 def mplus_dungeon_metric_text(entry: object) -> str:
     if not isinstance(entry, dict):
         return MISSING_DATA_TEXT
