@@ -425,17 +425,58 @@ def test_open_folder_creates_missing_dir_off_gui_thread(
 ):
     # M4-tray: a missing directory is created in a worker; openUrl still runs
     # on the GUI thread. Returns True optimistically.
-    opened: list[str] = []
+    opened: list[tuple[str, int]] = []
+    gui_thread = threading.get_ident()
     monkeypatch.setattr(
         settings_mod.QDesktopServices,
         "openUrl",
-        lambda url: opened.append(url.toString()) or True,
+        lambda url: opened.append((url.toLocalFile(), threading.get_ident())) or True,
     )
     target = tmp_path / "missing" / "logs"
 
     assert settings_mod.open_folder(target) is True
     qtbot.waitUntil(lambda: target.is_dir(), timeout=2000)
     qtbot.waitUntil(lambda: bool(opened), timeout=2000)
+    assert [(Path(path), thread_id) for path, thread_id in opened] == [(target, gui_thread)]
+
+
+def test_open_folder_does_not_open_a_file_in_place_of_the_directory(tmp_path, monkeypatch):
+    opened = []
+    monkeypatch.setattr(settings_mod.QDesktopServices, "openUrl", opened.append)
+    target = tmp_path / "logs"
+    target.touch()
+
+    assert settings_mod.open_folder(target) is False
+    assert opened == []
+
+
+@pytest.mark.parametrize("can_create", [False, True])
+def test_open_folder_worker_start_failure_opens_created_dir_once(
+    qapp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, can_create: bool,
+):
+    class ThreadThatCannotStart:
+        def __init__(self, **_kwargs):
+            pass
+
+        def start(self):
+            raise RuntimeError("thread unavailable")
+
+    opened = []
+    monkeypatch.setattr(settings_mod, "threading", SimpleNamespace(Thread=ThreadThatCannotStart))
+    monkeypatch.setattr(
+        settings_mod.QDesktopServices,
+        "openUrl",
+        lambda url: opened.append(url.toLocalFile()) or True,
+    )
+    parent = tmp_path / "parent"
+    if not can_create:
+        parent.touch()
+    target = parent / "logs"
+
+    assert settings_mod.open_folder(target) is can_create
+    qapp.processEvents()
+    assert target.is_dir() is can_create
+    assert [Path(path) for path in opened] == ([target] if can_create else [])
 
 
 def test_update_handoff_rollback_message_points_to_updates_dir():

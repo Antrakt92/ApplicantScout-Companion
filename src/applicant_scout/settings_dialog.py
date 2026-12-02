@@ -2884,37 +2884,40 @@ def open_folder(path: Path) -> bool:
     """Open a folder in the file manager without stalling the GUI (M4-tray).
 
     The log directory is pre-created at startup, so the common case is a
-    cheap existence check plus openUrl on the GUI thread. A missing directory
+    cheap directory check plus openUrl on the GUI thread. A missing directory
     is created in a worker and the open is marshalled back to the GUI thread.
     """
     try:
-        if path.exists():
+        if path.is_dir():
             return QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        if path.exists():
+            return False
     except OSError:
         pass
-    if QApplication.instance() is None or _deferred_url_opener() is None:
-        # No event loop to marshal back to (tests/CLI): legacy sync path.
-        path.mkdir(parents=True, exist_ok=True)
-        return QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
     opener = _deferred_url_opener()
-    assert opener is not None
 
-    def _create_then_open() -> None:
+    def _create_folder() -> bool:
         try:
             path.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             log.warning("Could not create folder %s: %s", path, exc)
-            return
-        opener.request(str(path))
+            return False
+        return True
 
-    try:
-        worker = threading.Thread(
-            target=_create_then_open,
-            name="ApplicantScoutOpenFolder",
-            daemon=True,
-        )
-        worker.start()
-    except Exception:  # noqa: BLE001 - thread launch failed; stay functional
-        _create_then_open()
-        return QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
-    return True
+    def _create_then_open() -> None:
+        if opener is not None and _create_folder():
+            opener.request(str(path))
+
+    if opener is not None:
+        try:
+            worker = threading.Thread(
+                target=_create_then_open,
+                name="ApplicantScoutOpenFolder",
+                daemon=True,
+            )
+            worker.start()
+        except Exception:  # noqa: BLE001 - thread launch failed; stay functional
+            pass
+        else:
+            return True
+    return _create_folder() and QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
