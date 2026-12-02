@@ -2770,6 +2770,12 @@ class ScreenshotWatcher(QObject):
                     emitter_is_alive = getattr(emitter, "is_alive", None)
                     if callable(emitter_is_alive) and not emitter_is_alive():
                         return False
+                    # The Windows backend in watchdog 7 has a separate I/O thread.
+                    # It can exit while the emitter keeps polling an empty queue.
+                    reader = getattr(emitter, "_reader", None)
+                    reader_thread = getattr(reader, "_reader_thread", None)
+                    if reader_thread is not None and not reader_thread.is_alive():
+                        return False
         except Exception:  # noqa: BLE001 - broken watchdog state is unhealthy
             return False
         return True

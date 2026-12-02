@@ -3610,9 +3610,11 @@ def test_watcher_callback_exception_is_contained(
     assert "watcher remains active" in caplog.text
 
 
-def test_watcher_supervisor_restarts_dead_observer_and_rescans_backlog(
+@pytest.mark.parametrize("failed_component", ["dispatcher", "native_reader"])
+def test_watcher_supervisor_restarts_failed_observer_and_rescans_backlog(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    failed_component: str,
 ):
     class FakeObserver:
         def __init__(self, *, alive: bool) -> None:
@@ -3636,7 +3638,20 @@ def test_watcher_supervisor_restarts_dead_observer_and_rescans_backlog(
         def is_alive(self) -> bool:
             return self.alive
 
-    dead = FakeObserver(alive=False)
+    if failed_component == "native_reader":
+        class FakeWindowsObserver(FakeObserver):
+            emitters = (
+                SimpleNamespace(
+                    is_alive=lambda: True,
+                    _reader=SimpleNamespace(
+                        _reader_thread=SimpleNamespace(is_alive=lambda: False),
+                    ),
+                ),
+            )
+
+        dead = FakeWindowsObserver(alive=True)
+    else:
+        dead = FakeObserver(alive=False)
     replacement = FakeObserver(alive=False)
     watcher = ScreenshotWatcher(tmp_path)
     watcher._stopped.clear()
