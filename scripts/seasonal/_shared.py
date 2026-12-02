@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import csv
+import io
+
 import httpx
 
 from applicant_scout.constants import MPLUS_ENCOUNTERS
@@ -11,7 +14,7 @@ class SeasonalScriptError(RuntimeError):
     """Actionable manual-script error."""
 
 
-def fetch_wago_csv(url: str, table_name: str, marker: str) -> str:
+def fetch_wago_csv(url: str, table_name: str, required_columns: frozenset[str]) -> str:
     try:
         with httpx.Client(timeout=15.0) as client:
             response = client.get(url)
@@ -24,7 +27,13 @@ def fetch_wago_csv(url: str, table_name: str, marker: str) -> str:
             f"Wago {table_name} HTTP {response.status_code}: {response.text[:200]}"
         )
     text = response.text
-    if marker not in text[:200]:
+    try:
+        header = next(csv.reader(io.StringIO(text), strict=True), [])
+    except csv.Error as exc:
+        raise SeasonalScriptError(
+            f"Wago response does not look like {table_name} CSV"
+        ) from exc
+    if not required_columns.issubset(header):
         raise SeasonalScriptError(
             f"Wago response does not look like {table_name} CSV"
         )

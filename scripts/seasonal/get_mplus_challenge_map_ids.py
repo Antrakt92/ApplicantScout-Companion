@@ -221,12 +221,12 @@ def main(argv: list[str] | None = None) -> int:
         fetch_wago_csv(
             args.challenge_map_url,
             "MapChallengeMode",
-            "Name_lang,ID,MapID",
+            REQUIRED_CHALLENGE_COLUMNS,
         ),
         fetch_wago_csv(
             args.season_tracked_map_url,
             "MythicPlusSeasonTrackedMap",
-            "ID,MapChallengeModeID,DisplaySeasonID",
+            REQUIRED_TRACKED_COLUMNS,
         ),
         current_mplus_dungeon_names(),
     )

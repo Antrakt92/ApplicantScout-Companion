@@ -140,8 +140,26 @@ def test_wago_csv_fetchers_translate_transport_and_validation_failures(
             get_mplus_challenge_map_ids.fetch_wago_csv(
                 "https://wago.invalid/c",
                 "MapChallengeMode",
-                "Name_lang,ID,MapID",
+                get_mplus_challenge_map_ids.REQUIRED_CHALLENGE_COLUMNS,
             )
+
+
+def test_activity_fetch_accepts_localized_columns_before_id(monkeypatch: pytest.MonkeyPatch):
+    body = (
+        "FullName_lang,ShortName_lang,ID,GroupFinderCategoryID,"
+        "GroupFinderActivityGrpID,DifficultyID\n"
+        "Magisters' Terrace (Mythic Keystone),Mythic+,1760,2,399,8\n"
+    )
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda _request: httpx.Response(200, text=body),
+    ))
+    monkeypatch.setattr(seasonal_shared.httpx, "Client", lambda **_kwargs: client)
+
+    fetched = get_mplus_activity_ids.fetch_wago_activity_csv()
+
+    assert get_mplus_activity_ids.extract_mplus_activity_mapping(
+        fetched, ["Magisters' Terrace"],
+    ) == {1760: "Magisters' Terrace"}
 
 
 def test_extract_mplus_activity_mapping_selects_current_group_with_keystone_row():

@@ -189,7 +189,7 @@ def fetch_wago_activity_csv(url: str = DEFAULT_WAGO_ACTIVITY_CSV_URL) -> str:
     return fetch_wago_csv(
         url,
         "GroupFinderActivity",
-        "ID,FullName_lang",
+        REQUIRED_COLUMNS,
     )
 
 
