@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 import math
 
 from .constants import (
@@ -131,19 +131,6 @@ class PackageFit:
 class _PackageParams:
     center: float
     scale: float
-
-
-@dataclass(frozen=True)
-class _MPlusWCLSignal:
-    dungeon_name: str
-    key_level: int
-    percentile: float
-    median_percent: float | None
-    run_count: int
-    same_dungeon: bool = False
-    normalized_dungeon: tuple[str, str] | None = field(
-        default=None, compare=False, repr=False
-    )
 
 
 @dataclass(frozen=True)
@@ -403,6 +390,7 @@ def mplus_performance_rows(
     if applicant.fetch_status != "ready" or not wcl_scope_usable(applicant, "mplus"):
         return []
     rows = mplus_dungeon_fit_rows(applicant, listing)
+    target_key = listing.key_level if rows and listing is not None else None
     if not rows:
         _label, breakdown, _best, _median = role_mplus_view(applicant)
         entries = sorted(
@@ -422,13 +410,34 @@ def mplus_performance_rows(
                 median_percent=safe_percent(entry.get("median_percent")),
                 run_count=nonnegative_int(entry.get("run_count")),
             ))
-    # Match the detail table's canonical names and duplicate resolution exactly.
-    canonical: dict[str, MPlusDungeonFit] = {}
+
+    def conservative_priority(row: MPlusDungeonFit) -> tuple[bool, float, float, int, float, str]:
+        return (
+            row.best_percent is None,
+            row.score,
+            row.best_percent if row.best_percent is not None else -1.0,
+            row.run_count,
+            row.median_percent if row.median_percent is not None else -1.0,
+            row.dungeon_name,
+        )
+
+    def bracket_priority(row: MPlusDungeonFit) -> tuple[bool, float, int]:
+        if target_key is None:
+            return (row.best_percent is not None, 0.0, row.key_level)
+        return (abs(row.key_level - target_key) <= 2, row.score, row.key_level)
+
+    # Conflicting samples for one dungeon and key cannot justify a higher
+    # estimate. Use the best comparable bracket only across different keys.
+    by_dungeon_key: dict[str, dict[int, MPlusDungeonFit]] = {}
     for row in rows:
         key = normalise_dungeon_name(row.dungeon_name)
-        if key:
-            canonical[key] = row
-    return list(canonical.values())
+        if not key:
+            continue
+        brackets = by_dungeon_key.setdefault(key, {})
+        selected = brackets.get(row.key_level)
+        if selected is None or conservative_priority(row) < conservative_priority(selected):
+            brackets[row.key_level] = row
+    return [max(brackets.values(), key=bracket_priority) for brackets in by_dungeon_key.values()]
 
 
 def mplus_performance_summary(
@@ -745,59 +754,6 @@ def _mplus_timed_experience_fit(
     )
 
 
-def _mplus_wcl_signals(applicant: Applicant, listing: Listing) -> list[_MPlusWCLSignal]:
-    _metric_label, breakdown, _best, _median = role_mplus_view(applicant)
-    target_dungeon_keys = listing_dungeon_keys(listing)
-    signals: list[_MPlusWCLSignal] = []
-    for entry in breakdown:
-        if not isinstance(entry, dict):
-            continue
-        dungeon_name = entry.get("name")
-        if not isinstance(dungeon_name, str):
-            continue
-        normalised_name = normalise_dungeon_name(dungeon_name)
-        if not normalised_name:
-            continue
-        normalized_dungeon = (dungeon_name, normalised_name)
-        for bracket in _iter_mplus_brackets(entry):
-            key_level = positive_int(bracket.get("key_level"))
-            percentile = safe_percent(bracket.get("parse_percent"))
-            if key_level <= 0 or percentile is None:
-                continue
-            signals.append(
-                _MPlusWCLSignal(
-                    dungeon_name=dungeon_name,
-                    key_level=key_level,
-                    percentile=percentile,
-                    median_percent=safe_percent(bracket.get("median_percent")),
-                    run_count=nonnegative_int(bracket.get("run_count")),
-                    same_dungeon=normalised_name in target_dungeon_keys,
-                    normalized_dungeon=normalized_dungeon,
-                )
-            )
-    return signals
-
-
-def _mplus_representative_wcl_signals(
-    signals: list[_MPlusWCLSignal],
-    _target_key: int,
-) -> list[_MPlusWCLSignal]:
-    """Show strongest logged key per dungeon without changing experience by DPS."""
-    by_dungeon: dict[str, _MPlusWCLSignal] = {}
-    for signal in signals:
-        dungeon = _mplus_wcl_dungeon_key(signal)
-        if dungeon is None:
-            continue
-        old = by_dungeon.get(dungeon)
-        if old is None or (signal.key_level, signal.run_count, signal.percentile) > (
-            old.key_level,
-            old.run_count,
-            old.percentile,
-        ):
-            by_dungeon[dungeon] = signal
-    return list(by_dungeon.values())
-
-
 def _mplus_best_nearby_evidence_key(
     *,
     applicant: Applicant,
@@ -1001,29 +957,6 @@ def _mplus_carry_bonus(key_levels: list[int], target_key: int) -> float:
         MPLUS_DUNGEON_COUNT, 1
     )
     return MPLUS_SCORE_CARRY_MAX * top3_strength * _clamp(near_coverage, 0.0, 1.0)
-
-
-def _mplus_wcl_dungeon_key_levels(
-    signals: list[_MPlusWCLSignal],
-    _target_key: int,
-) -> dict[str, int]:
-    by_dungeon: dict[str, int] = {}
-    for signal in signals:
-        dungeon = _mplus_wcl_dungeon_key(signal)
-        if dungeon is not None:
-            by_dungeon[dungeon] = max(by_dungeon.get(dungeon, 0), signal.key_level)
-    return by_dungeon
-
-
-def _mplus_wcl_dungeon_key(signal: _MPlusWCLSignal) -> str | None:
-    normalized_dungeon = signal.normalized_dungeon
-    if normalized_dungeon is None or normalized_dungeon[0] != signal.dungeon_name:
-        dungeon_key = normalise_dungeon_name(signal.dungeon_name)
-    else:
-        dungeon_key = normalized_dungeon[1]
-    if not dungeon_key or signal.key_level <= 0:
-        return None
-    return dungeon_key
 
 
 def _mplus_display_score(raw_score: float) -> float:

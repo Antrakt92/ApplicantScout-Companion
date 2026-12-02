@@ -41,16 +41,11 @@ def _evidence(case):
     return []
 
 
-def _uncached_dungeon_key(signal):
-    key = scoring.normalise_dungeon_name(signal.dungeon_name)
-    return key if key and signal.key_level > 0 else None
-
-
 @pytest.mark.parametrize("case", ["dense", "aliases", "gray", "invalid", "empty"])
 @pytest.mark.parametrize("role", ["DAMAGER", "HEALER", "TANK"])
 @pytest.mark.parametrize("matching_provenance", [False, True])
-def test_complete_candidate_package_and_detail_results_match_uncached_reference(
-    monkeypatch, case, role, matching_provenance
+def test_complete_candidate_package_and_detail_keep_input_evidence_unchanged(
+    case, role, matching_provenance,
 ):
     listing = _listing(key_level=12)
     evidence = _evidence(case)
@@ -71,29 +66,13 @@ def test_complete_candidate_package_and_detail_results_match_uncached_reference(
     partner = replace(app, applicant_id="1:2", name="Partner-Realm")
     before_inputs = deepcopy((app, partner, listing))
 
-    def results():
-        return (
-            scoring.candidate_fit(app, listing),
-            scoring.package_fit([app, partner], listing),
-            scoring.mplus_dungeon_fit_rows(app, listing),
-        )
-
-    actual = results()
-    monkeypatch.setattr(scoring, "_mplus_wcl_dungeon_key", _uncached_dungeon_key)
-    assert results() == actual
+    scoring.candidate_fit(app, listing)
+    scoring.package_fit([app, partner], listing)
+    scoring.mplus_performance_rows(app, listing)
     assert (app, partner, listing) == before_inputs
 
 
-@pytest.mark.parametrize("name", ["Other dungeon", "", " SKYREACH "])
-def test_replaced_generated_signal_name_uses_fresh_normalization(name):
-    signal = scoring._mplus_wcl_signals(
-        _app(dps_breakdown=_evidence("dense")), _listing(key_level=12)
-    )[0]
-    changed = replace(signal, dungeon_name=name)
-    assert scoring._mplus_wcl_dungeon_key(changed) == _uncached_dungeon_key(changed)
-
-
-def test_generated_signals_reuse_normalization_in_downstream_consumers(monkeypatch):
+def test_detail_rows_normalize_once_per_dungeon_across_all_brackets(monkeypatch):
     calls = []
     original = scoring.normalise_dungeon_name
 
@@ -102,16 +81,11 @@ def test_generated_signals_reuse_normalization_in_downstream_consumers(monkeypat
         return original(name)
 
     monkeypatch.setattr(scoring, "normalise_dungeon_name", counted)
-    signals = scoring._mplus_wcl_signals(
+    rows = scoring.mplus_performance_rows(
         _app(dps_breakdown=_evidence("dense")), _listing(key_level=12)
     )
-    assert len(signals) == len(MPLUS_DUNGEONS) * 21
-    count_after_generation = len(calls)
-    for _ in range(3):
-        assert all(scoring._mplus_wcl_dungeon_key(signal) for signal in signals)
-        scoring._mplus_representative_wcl_signals(signals, 12)
-        scoring._mplus_wcl_dungeon_key_levels(signals, 12)
-    assert len(calls) == count_after_generation
+    assert len(rows) == len(MPLUS_DUNGEONS)
+    assert sorted(calls) == sorted(MPLUS_DUNGEONS)
 
 
 def test_mutable_timed_input_rename_is_reflected_in_next_evaluation():
@@ -127,10 +101,69 @@ def test_mutable_timed_input_rename_is_reflected_in_next_evaluation():
     assert after.score < before.score
 
 
-def test_legacy_direct_signal_construction_keeps_normalization_fallback():
-    signal = scoring._MPlusWCLSignal(" SKYREACH ", 12, 80, 65, 3)
-    assert scoring._mplus_wcl_dungeon_key(signal) == scoring.normalise_dungeon_name(
-        "Skyreach"
-    )
-    invalid = scoring._MPlusWCLSignal("Skyreach", 0, 80, 65, 3)
-    assert scoring._mplus_wcl_dungeon_key(invalid) is None
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("with_target", [False, True])
+def test_alias_rows_keep_best_contextual_or_highest_logged_bracket(reverse, with_target):
+    evidence = [
+        _dungeon(" SKYREACH ", [(12, 88, 70, 3)]),
+        _dungeon("Skyreach", [(10, 20, 15, 3), (17, 100, 95, 4)]),
+    ]
+    if reverse:
+        evidence.reverse()
+    app = _app(dps_breakdown=evidence)
+    target = _listing(key_level=12) if with_target else None
+    expected_key, expected_best = (12, 88) if with_target else (17, 100)
+
+    rows = scoring.mplus_performance_rows(app, target)
+
+    assert len(rows) == 1
+    assert (rows[0].key_level, rows[0].best_percent) == (expected_key, expected_best)
+    if with_target:
+        assert scoring.mplus_performance_summary(app, target).best == expected_best
+        assert scoring.candidate_fit(app, target).same_dungeon_wcl_best == expected_best
+        assert scoring.package_fit([app], target).parse_percentile == expected_best
+
+
+def test_contextual_alias_prefers_nearby_bracket_to_stronger_distant_bracket():
+    app = _app(dps_breakdown=[
+        _dungeon(" SKYREACH ", [(12, 20, 15, 3)]),
+        _dungeon("Skyreach", [(17, 100, 95, 4)]),
+    ])
+    target = _listing(key_level=12)
+
+    [row] = scoring.mplus_performance_rows(app, target)
+
+    assert (row.key_level, row.best_percent) == (12, 20)
+    assert scoring.candidate_fit(app, target).wcl_dungeon_count == 1
+
+
+@pytest.mark.parametrize("old_best", [0, 20, None])
+def test_uncontextual_same_key_alias_breaks_ties_conservatively(old_best):
+    weaker = _dungeon(" SKYREACH ", [(12, 20, 15, 3)])
+    weaker["parse_percent"] = old_best
+    app = _app(dps_breakdown=[
+        weaker,
+        _dungeon("Skyreach", [(12, 88, 70, 3)]),
+        _dungeon("Pit of Saron", [(12, 94, 80, 3)]),
+    ])
+
+    rows = scoring.mplus_performance_rows(app, None)
+
+    expected_best = 88 if old_best is None else old_best
+    assert [(scoring.normalise_dungeon_name(row.dungeon_name), row.best_percent) for row in rows] == [
+        (scoring.normalise_dungeon_name("Skyreach"), expected_best),
+        (scoring.normalise_dungeon_name("Pit of Saron"), 94),
+    ]
+
+
+def test_contextual_same_key_alias_resolves_conflicting_parses_conservatively():
+    app = _app(dps_breakdown=[
+        _dungeon(" SKYREACH ", [(12, 20, 15, 3)]),
+        _dungeon("Skyreach", [(12, 88, 70, 3)]),
+    ])
+    target = _listing(key_level=12)
+
+    [row] = scoring.mplus_performance_rows(app, target)
+
+    assert (row.key_level, row.best_percent) == (12, 20)
+    assert scoring.candidate_fit(app, target).same_dungeon_wcl_best == 20
