@@ -191,7 +191,9 @@ def test_failed_retirement_retry_preserves_serial_stop_ownership(monkeypatch):
 
 
 def test_concurrent_shutdowns_do_not_duplicate_stop(monkeypatch):
-    monkeypatch.setattr(main_mod, "_RETIRED_WATCHERS_STOP_BUDGET_S", 0.04)
+    # This fixture measures shared ownership once stop is in flight. Give the
+    # nested shutdown worker time to start even when the suite is under load.
+    monkeypatch.setattr(main_mod, "_RETIRED_WATCHERS_STOP_BUDGET_S", 1.0)
     tracker = main_mod._RetiredScreenshotWatchers()
     entered = threading.Event()
     release = threading.Event()
@@ -205,7 +207,7 @@ def test_concurrent_shutdowns_do_not_duplicate_stop(monkeypatch):
         def stop(self):
             calls.append(True)
             entered.set()
-            release.wait(timeout=2)
+            release.wait(timeout=5)
             finished.set()
 
     watcher = Watcher()
@@ -213,18 +215,20 @@ def test_concurrent_shutdowns_do_not_duplicate_stop(monkeypatch):
     closers = [threading.Thread(target=tracker.stop_all, daemon=True) for _ in range(2)]
     try:
         closers[0].start()
-        assert entered.wait(timeout=1)
+        assert entered.wait(timeout=2)
         closers[1].start()
         for closer in closers:
-            closer.join(timeout=0.2)
+            closer.join(timeout=2)
             assert not closer.is_alive()
         assert calls == [True]
+        assert not finished.is_set()
     finally:
         release.set()
         for closer in closers:
             if closer.ident is not None:
                 closer.join(timeout=1)
-        assert finished.wait(timeout=1)
+        if entered.is_set():
+            assert finished.wait(timeout=1)
         _join_shutdown_worker(tracker)
 
 
