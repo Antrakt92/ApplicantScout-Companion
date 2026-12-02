@@ -371,6 +371,17 @@ def verify_install_promotion(
     return True
 
 
+def verify_launched_install_promotion(launch: object | None) -> bool | None:
+    """Verify promotion against the exact installer handed to the OS."""
+    path = installer_path_from_launch(launch)
+    if path is None:
+        return None
+    installer_version = _STRICT_UPDATE_INSTALLER_RE.fullmatch(path.name)
+    if installer_version is None:
+        return None
+    return verify_install_promotion(expected_version=installer_version.group(1))
+
+
 @dataclass(frozen=True)
 class InstallerAuthenticity:
     status: str

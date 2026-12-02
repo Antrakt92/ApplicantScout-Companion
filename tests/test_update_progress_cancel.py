@@ -871,6 +871,32 @@ def test_handoff_exit_zero_with_promotion_mismatch_is_error_without_retry():
     ]
 
 
+@pytest.mark.parametrize("installed_version", ["0.24.9", "0.24.10"])
+def test_handoff_verifies_payload_against_the_launched_installer(
+    monkeypatch, tmp_path, installed_version,
+):
+    current = tmp_path / "current"
+    current.mkdir()
+    (current / ".apscout-payload-version").write_text(installed_version, encoding="utf-8")
+    monkeypatch.setattr(updater, "_install_root_for_staging", lambda: tmp_path)
+    _ProgressFakeTimer.instances.clear()
+    recovered = []
+    controller = _progress_controller(lambda: 0.0, recovered)
+    launch = updater.InstallerLaunch(SimpleNamespace(
+        args=[str(tmp_path / "ApplicantScoutCompanionSetup-0.24.10.exe")], poll=lambda: 0,
+    ))
+
+    controller.arm(launch)
+    _ProgressFakeTimer.instances[0].timeout.emit()
+
+    expected = (
+        (main_mod.UPDATE_HANDOFF_INSTALLER_EXITED_MESSAGE, True)
+        if installed_version == "0.24.10"
+        else (main_mod.UPDATE_HANDOFF_PROMOTION_MISMATCH_MESSAGE, False)
+    )
+    assert recovered == [expected]
+
+
 def test_handoff_exit_zero_with_unverifiable_promotion_keeps_legacy_path():
     _ProgressFakeTimer.instances.clear()
     recovered = []

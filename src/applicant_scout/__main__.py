@@ -117,7 +117,7 @@ from .updater import (
     install_progress_basis,
     launch_update_installer,
     measure_directory_bytes,
-    verify_install_promotion,
+    verify_launched_install_promotion,
     UpdateResult,
     UpdateDownloadControl,
     UpdateCancelled,
@@ -2291,10 +2291,11 @@ class _UpdateHandoffRecoveryController:
         or cannot be checked; only a proven mismatch becomes an error.
         """
         verifier = self._promotion_verifier
-        if verifier is None:
-            return False
         try:
-            verdict = verifier()
+            verdict = (
+                verifier() if verifier is not None
+                else verify_launched_install_promotion(self._installer_launch)
+            )
         except Exception as exc:  # noqa: BLE001
             log.warning("Could not verify update promotion: %s", exc)
             return False
@@ -6123,12 +6124,6 @@ def main(argv: list[str] | None = None) -> int:
             if update_handoff_recovery is not None:
                 total_bytes, staging_dir = install_progress_basis(installer_launch)
                 control = active_update_control
-                expected_version = pending_update_version
-
-                def _verify_promotion(
-                    expected: str | None = expected_version,
-                ) -> bool | None:
-                    return verify_install_promotion(expected_version=expected)
 
                 if (
                     control is not None
@@ -6140,12 +6135,9 @@ def main(argv: list[str] | None = None) -> int:
                         on_install_progress=control.report,
                         install_estimator=InstallProgressEstimator(total_bytes),
                         install_staging_dir=staging_dir,
-                        promotion_verifier=_verify_promotion,
                     )
                 else:
-                    update_handoff_recovery.arm(
-                        installer_launch, promotion_verifier=_verify_promotion
-                    )
+                    update_handoff_recovery.arm(installer_launch)
             if tray_controller is not None:
                 tray_controller.tray.showMessage(
                     "ApplicantScout update",
