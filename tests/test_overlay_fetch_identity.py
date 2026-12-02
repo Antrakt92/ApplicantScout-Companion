@@ -2500,6 +2500,62 @@ def test_wcl_runtime_generation_bump_refetches_party_members(qtbot, tmp_path):
         client.close()
 
 
+def test_settings_projection_defers_loading_rows_to_new_runtime_generation(qtbot, tmp_path):
+    state = AppState()
+    app = _app(fetch_status="pending")
+    state.add_or_update(app)
+    window, client = _window(qtbot, tmp_path, state)
+    pool = _ShutdownPool()
+    window._pool = pool
+
+    try:
+        window._launch_fetch(app)
+        old_identity = pool.tasks[0]._identity
+        assert old_identity.region == "EU"
+
+        client.region = "US"
+        window.apply_metric_preferences(ALL_METRIC_PREFERENCES, refetch_missing=False)
+        assert len(pool.tasks) == 1
+
+        window.bump_wcl_runtime_generation()
+        assert len(pool.tasks) == 2
+        assert pool.tasks[-1]._identity.region == "US"
+        assert pool.tasks[-1]._identity.runtime_generation == old_identity.runtime_generation + 1
+        assert old_identity.operation is not None
+        assert not old_identity.operation.is_active()
+    finally:
+        window.shutdown_fetches()
+
+
+def test_wcl_runtime_generation_bump_replaces_old_retry_deadline(qtbot, tmp_path):
+    state = AppState()
+    app = _app(fetch_status="pending")
+    state.add_or_update(app)
+    window, client = _window(qtbot, tmp_path, state)
+
+    def fail_current_request(kind):
+        identity = _in_flight_identity(window, app.applicant_id)
+        assert identity is not None
+        window._on_fetch_done(identity, CharacterRanks.empty(error="retryable", error_kind=kind))
+
+    try:
+        window._launch_fetch(app)
+        client._rate_limited_until = time.monotonic() + 300
+        fail_current_request(WCL_ERROR_RATE_LIMITED)
+        timer = window._wcl_retry_timer
+        assert timer.isActive() and timer.interval() > 200_000
+
+        client.reconfigure_auth(WCLAuth("new-client", "secret", tmp_path), validated=True)
+        window.bump_wcl_runtime_generation()
+        client._network_retry_until = time.monotonic() + 30
+        fail_current_request(WCL_ERROR_NETWORK)
+
+        assert timer.isActive() and 25_000 <= timer.interval() <= 60_000
+    finally:
+        window.shutdown_fetches()
+        client.close()
+
+
 def test_stale_network_completion_cannot_overwrite_current_auth_status(qtbot, tmp_path):
     window, client = _window(qtbot, tmp_path, AppState())
     stale_identity = _FetchIdentity(

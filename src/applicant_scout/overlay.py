@@ -7748,9 +7748,11 @@ class OverlayWindow(QMainWindow):
                 applicant.clear_wcl_data(fetch_status="ready")
                 continue
             applicant.project_wcl_data_to_preferences(effective_preferences)
+            if not refetch_missing:
+                # The caller is about to advance the WCL runtime generation.
+                continue
             if (
-                refetch_missing
-                and applicant.fetch_status == "ready"
+                applicant.fetch_status == "ready"
                 and not applicant.wcl_data_covers(effective_preferences)
             ):
                 applicant.clear_wcl_data()
@@ -7762,6 +7764,7 @@ class OverlayWindow(QMainWindow):
 
     def bump_wcl_runtime_generation(self) -> None:
         self._wcl_runtime_generation += 1
+        self._wcl_retry_timer.stop()
         for storage_key in list(self._fetches_in_flight):
             self._discard_fetch_by_storage_key(storage_key)
         for storage_key in list(self._raid_boss_fetches_in_flight):
