@@ -5,8 +5,10 @@ from types import SimpleNamespace
 import pytest
 
 from applicant_scout.__main__ import StateMachine
+from applicant_scout.overlay import OverlayWindow
 from applicant_scout.screenshot import (
     DecodedApplicant,
+    DecodedLeaderKey,
     DecodedListing,
     DecodedRosterMember,
     DecodedVersion,
@@ -15,11 +17,144 @@ from applicant_scout.screenshot import (
 )
 from applicant_scout.snapshot_pipeline import SnapshotApplyQueue
 from applicant_scout.state import AppState
+from applicant_scout.wcl import CharacterCache, WCLAuth, WCLClient
 
 
 class _CurrentGate:
     def is_current(self, generation: int) -> bool:
         return generation == 0
+
+
+@pytest.fixture
+def party_pipeline(qtbot, tmp_path):
+    state = AppState()
+    machine = StateMachine(state)
+    auth = WCLAuth("test-client", "test-secret", tmp_path)
+    client = WCLClient(auth)
+    window = OverlayWindow(state, client, CharacterCache(tmp_path), tmp_path)
+    qtbot.addWidget(window, before_close_func=lambda window: window.shutdown_fetches())
+    qtbot.addWidget(window._launcher)
+    window._launch_fetch = lambda _member: None
+    window._foreground_state = lambda: "game"
+    window._game_foreground = True
+    machine.rosterChanged.connect(window.on_roster_changed)
+    machine.listingChanged.connect(window.on_listing_changed)
+    machine.cleared.connect(window.on_cleared)
+    callbacks = []
+    queue = SnapshotApplyQueue(
+        machine, window, lambda *_args: None,
+        signal_gate=_CurrentGate(), generation=0, scheduler=callbacks.append,
+    )
+
+    def apply_batch(*snapshots):
+        for snapshot in snapshots:
+            queue.enqueue_snapshot(snapshot)
+        callbacks.pop(0)()
+        window._flush_overlay_refresh()
+
+    try:
+        yield state, window, apply_batch
+    finally:
+        client.close()
+
+
+def _party_rows(*, raid=False):
+    raid_flag = 2 if raid else 0
+    return [
+        DecodedRosterMember(1, 1 | raid_flag, 1, 8, 62, 685, 2200, 0,
+                            role=2, name="Host-Realm"),
+        DecodedRosterMember(2, raid_flag, 1, 8, 62, 680, 2100, 0,
+                            role=2, name="Friend-Realm"),
+    ]
+
+
+def test_authoritative_join_in_batch_reveals_party_before_newer_restricted_roster(
+    qtbot, party_pipeline,
+):
+    state, window, apply_batch = party_pipeline
+    states_at_fetch_start = []
+
+    def launch_fetch(member):
+        states_at_fetch_start.append((window.isVisible(), window._table.rowCount()))
+        member.fetch_status = "loading"
+
+    window._launch_fetch = launch_fetch
+    version = DecodedVersion("0.14.11", "12.1.7", 3, "Host-Realm")
+    apply_batch(
+        Snapshot(None, version, roster=_party_rows()),
+        Snapshot(None, version, roster_unavailable=True),
+    )
+
+    assert len(state.party_members) == 2
+    assert window._last_decode_roster_unavailable
+    assert window.isVisible()
+    assert window._active_tab == "party"
+    assert window._table.rowCount() == 2
+    qtbot.waitUntil(lambda: len(states_at_fetch_start) >= 2)
+    assert states_at_fetch_start == [(True, 2), (True, 2)]
+
+
+@pytest.mark.parametrize("final_roster", ["unavailable", "raid"])
+def test_authoritative_party_transition_discards_older_raid_context(
+    party_pipeline, final_roster,
+):
+    state, window, apply_batch = party_pipeline
+    version = DecodedVersion("0.14.11", "12.1.7", 3, "Host-Realm")
+    raid = DecodedListing(
+        activity_id=459, key_level=0, dungeon_name="Manaforge Omega",
+        listing_name="Heroic", comment="", category_id=3, difficulty_id=15,
+    )
+    apply_batch(Snapshot(raid, version, roster=_party_rows(raid=True)))
+    apply_batch(Snapshot(None, version, roster=_party_rows(raid=True)))
+    assert window._last_raid_listing is not None
+    assert window._effective_listing() == window._last_raid_listing
+
+    party = Snapshot(None, version, roster=_party_rows())
+    followup = (
+        Snapshot(None, version, lfg_unavailable=True, roster_unavailable=True)
+        if final_roster == "unavailable"
+        else Snapshot(None, version, roster=_party_rows(raid=True))
+    )
+    apply_batch(party, followup)
+
+    assert state.listing is None
+    assert window._party_roster_is_raid() == (final_roster == "raid")
+    assert window._last_raid_listing is None
+    assert window._effective_listing() is None
+    assert window._can_apply_manual_target_key() == (final_roster != "raid")
+
+
+@pytest.mark.parametrize("leader_key_changes", [False, True])
+def test_raid_fallback_stays_cleared_after_restricted_listing_is_delisted(
+    party_pipeline, leader_key_changes,
+):
+    state, window, apply_batch = party_pipeline
+    version = DecodedVersion("0.14.11", "12.1.7", 3, "Host-Realm")
+    raid = DecodedListing(
+        activity_id=459, key_level=0, dungeon_name="Manaforge Omega",
+        listing_name="Heroic", comment="", category_id=3, difficulty_id=15,
+    )
+    apply_batch(Snapshot(raid, version, roster=_party_rows(raid=True)))
+    assert window._effective_listing() == window._last_raid_listing
+
+    apply_batch(Snapshot(
+        None, version, lfg_unavailable=True, roster=_party_rows(),
+    ))
+    assert not window._party_roster_is_raid()
+    assert state.listing is not None
+    assert window._effective_listing() == state.listing
+    if leader_key_changes:
+        apply_batch(Snapshot(
+            None, version, lfg_unavailable=True, roster_unavailable=True,
+            leader_key=DecodedLeaderKey(8),
+        ))
+        assert window._effective_listing() == state.listing
+
+    apply_batch(Snapshot(None, version, roster_unavailable=True))
+
+    assert state.listing is None
+    assert window._last_raid_listing is None
+    assert window._can_apply_manual_target_key()
 
 
 @pytest.mark.parametrize("terminal_name", ["?", "Host", None])

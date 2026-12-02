@@ -18,6 +18,7 @@ from .producer_identity import (
 )
 from .screenshot import (
     DecodedApplicant,
+    DecodedRosterMember,
     RioSummaryContext,
     Snapshot,
     snapshot_ordering_source,
@@ -130,7 +131,13 @@ def _row_continuity_signature(snap: Snapshot, *, roster: bool) -> tuple:
         )
         # Class transitions also retire spec/gear fallback and enrichment, even
         # when a subsequent partial row returns to the previous class.
-        by_id[row_id] = (row.name, row.class_id, row.spec_id, row.ilvl, row.role)
+        # Roster flags carry raid membership and difficulty. An intermediate
+        # non-raid frame invalidates the remembered listing even if the same
+        # members return to a raid before the GUI applies the next batch.
+        by_id[row_id] = (
+            row.name, row.class_id, row.spec_id, row.ilvl, row.role,
+            row.flags if isinstance(row, DecodedRosterMember) else None,
+        )
     return tuple(sorted(by_id.items()))
 
 

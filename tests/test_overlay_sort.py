@@ -1,4 +1,4 @@
-"""Unit tests for sort_applicants_grouped (overlay.py) — multi-member group
+"""Unit tests for grouped applicant ordering in overlay_rows.py — multi-member group
 adjacency that preserves prior solo sort semantics.
 
 Pure data tests; no QApplication required (sort fn touches no Qt symbols)."""
@@ -15,9 +15,9 @@ from applicant_scout.constants import group_id_colour
 from applicant_scout.overlay import (
     _SUNK_STATES,
     _build_group_markers,
-    _sort_applicants_grouped_with_package_fits,
     _split_composite,
 )
+from applicant_scout.overlay_rows import sort_applicants_grouped_with_package_fits
 from applicant_scout.state import Applicant, Listing
 
 
@@ -25,7 +25,7 @@ def sort_applicants_grouped(
     applicants: Iterable[Applicant], listing: Listing | None = None
 ) -> list[Applicant]:
     sorted_apps, _package_fits, _candidate_fits = (
-        _sort_applicants_grouped_with_package_fits(applicants, listing)
+        sort_applicants_grouped_with_package_fits(applicants, listing)
     )
     return sorted_apps
 

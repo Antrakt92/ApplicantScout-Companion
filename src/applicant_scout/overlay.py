@@ -1151,22 +1151,6 @@ def _application_count(applicant_ids: Iterable[str]) -> int:
     return _overlay_rows.application_count(applicant_ids)
 
 
-def _sort_applicants_grouped_with_package_fits(
-    applicants: Iterable[Applicant],
-    listing: Listing | None = None,
-    *,
-    package_fit_cache: dict[str, tuple[object, PackageFit]] | None = None,
-    fit_cache_context: object = None,
-) -> tuple[list[Applicant], dict[str, PackageFit], dict[str, CandidateFit]]:
-    return _overlay_rows.sort_applicants_grouped_with_package_fits(
-        applicants,
-        listing,
-        package_fit_cache=package_fit_cache,
-        fit_cache_context=fit_cache_context,
-        package_fit_fn=package_fit,
-    )
-
-
 def sort_roster_members(members: Iterable[Applicant]) -> list[Applicant]:
     return _overlay_rows.sort_roster_members(members)
 
@@ -4127,6 +4111,7 @@ class OverlayWindow(QMainWindow):
         self._launcher_visible_after_non_game_foreground = False
         self._collapsed_to_launcher = False
         self._party_roster_confirmed = len(self._state.party_members) > 1
+        self._party_join_waiting_for_applicants = False
         self._party_join_pending = False
         self._party_load_pending = False
         self._source_tab_manually_selected = False
@@ -4728,7 +4713,7 @@ class OverlayWindow(QMainWindow):
         if self._closed:
             return
         self._collapsed_to_launcher = True
-        self._party_join_pending = False
+        self._cancel_party_reveal()
         self._source_tab_manually_selected = False
         self.hide()
         # Manual tab choice is per-visible-session: forget it on hide so the
@@ -4768,7 +4753,7 @@ class OverlayWindow(QMainWindow):
         if self._closed:
             return
         self._collapsed_to_launcher = True
-        self._party_join_pending = False
+        self._cancel_party_reveal()
         self._source_tab_manually_selected = False
         self.hide()
         # See show_launcher_only: manual tab choice does not survive hide.
@@ -4862,7 +4847,7 @@ class OverlayWindow(QMainWindow):
         )
         self._launcher_visible_after_non_game_foreground = False
         self._collapsed_to_launcher = False
-        self._party_join_pending = False
+        self._cancel_party_reveal()
         self._reevaluate_source_tab_for_show()
         self.show()
         self.raise_()
@@ -5204,7 +5189,7 @@ class OverlayWindow(QMainWindow):
     def _on_source_tab_changed(self, key: str) -> None:
         self._source_tab_initialized = True
         self._source_tab_manually_selected = True
-        self._party_join_pending = False
+        self._cancel_party_reveal()
         if key == self._active_tab:
             return
         self._select_tab_state(key)
@@ -5601,7 +5586,10 @@ class OverlayWindow(QMainWindow):
         if self._party_roster_is_raid() and self._party_raid_difficulty_id() == 0:
             self._last_raid_listing = None
         elif detect_listing_context(listing) == CONTEXT_RAID:
-            self._last_raid_listing = listing
+            if listing_changed:
+                # The leader key also emits this signal. It cannot restore a
+                # raid fallback invalidated by an authoritative roster change.
+                self._last_raid_listing = listing
         elif listing is not None:
             self._last_raid_listing = None
         if not self.isVisible():
@@ -5751,26 +5739,14 @@ class OverlayWindow(QMainWindow):
             for storage_key, identity in list(in_flight.items()):
                 if identity.row_source == "party" and identity.applicant_id not in self._state.party_members:
                     discard(storage_key)
-        current_roster_is_raid = (
-            self._party_roster_is_raid() if self._state.party_members else None
-        )
         if not self._last_decode_roster_unavailable:
-            if self._party_raid_difficulty_id() is not None:
-                # Current roster context supersedes remembered LFG context,
-                # including an explicit unknown or unsupported difficulty.
-                self._last_raid_listing = None
-            if (
-                self._state.listing is None
-                and self._last_authoritative_roster_is_raid is True
-                and current_roster_is_raid is False
-            ):
-                # Small raid groups use Party unit tokens too. Only a real
-                # authoritative raid-to-Party transition proves that the
-                # preserved raid listing no longer describes this group.
-                self._last_raid_listing = None
-            self._last_authoritative_roster_is_raid = current_roster_is_raid
-        reveal_party = self._observe_live_party_roster()
-        if reveal_party:
+            self._reconcile_party_raid_context()
+        if len(self._state.party_members) <= 1:
+            self._party_roster_confirmed = False
+            self._cancel_party_reveal()
+        elif not self._party_roster_confirmed and not self._state.count():
+            # The batch's latest decode flags may describe a different QR
+            # than this roster signal. Resolve reveal after the applied step.
             self._schedule_party_load()
         for member in self._state.party_members.values():
             self._retire_inapplicable_fetches(member)
@@ -5811,17 +5787,41 @@ class OverlayWindow(QMainWindow):
             maybe_show=self._active_tab == "party" and bool(self._state.party_members),
         )
 
-    def _observe_live_party_roster(self) -> bool:
-        if self._restored_roster_pending or self._last_decode_roster_unavailable:
+    def _reconcile_party_raid_context(self) -> bool:
+        previous_listing = self._last_raid_listing
+        current_roster_is_raid = (
+            self._party_roster_is_raid() if self._state.party_members else None
+        )
+        # Explicit difficulty (including unknown) and a known raid-to-party
+        # transition both supersede the remembered raid listing.
+        if self._party_raid_difficulty_id() is not None or (
+            self._last_authoritative_roster_is_raid is True
+            and current_roster_is_raid is False
+        ):
+            self._last_raid_listing = None
+        self._last_authoritative_roster_is_raid = current_roster_is_raid
+        return previous_listing is not self._last_raid_listing
+
+    def _cancel_party_reveal(self) -> None:
+        self._party_join_pending = False
+        self._party_join_waiting_for_applicants = False
+
+    def _observe_live_party_roster(
+        self, *, roster_authoritative: bool, applicants_authoritative: bool
+    ) -> bool:
+        if self._restored_roster_pending or len(self._state.party_members) <= 1:
             return False
-        grouped = len(self._state.party_members) > 1
-        if grouped == self._party_roster_confirmed:
+        if not self._party_roster_confirmed:
+            if not roster_authoritative:
+                return False
+            self._party_roster_confirmed = True
+        elif not (self._party_join_waiting_for_applicants and applicants_authoritative):
             return False
-        self._party_roster_confirmed = grouped
-        if not grouped:
-            self._party_join_pending = False
+        self._party_join_waiting_for_applicants = False
+        if self._source_tab_manually_selected:
             return False
-        if self._state.count() or self._source_tab_manually_selected:
+        if self._state.count():
+            self._party_join_waiting_for_applicants = not applicants_authoritative
             return False
         self._source_tab_initialized = True
         self._select_tab_state("party")
@@ -5887,19 +5887,16 @@ class OverlayWindow(QMainWindow):
         self._update_quota_polling()
 
     def note_snapshot_applied(self, snap: object) -> None:
-        """Reconcile provisional restored rows after a fresh snapshot applies.
+        """Reconcile Party context and provisional rows after a snapshot step.
 
         StateMachine intentionally emits no row signals for identical snapshots.
-        Keep each restored surface guarded through apply, then release only the
-        surfaces the fresh snapshot authoritatively carried.
+        This step's authority can differ from the latest decoded QR in a batch.
         """
         activity = getattr(self, "usage_activity", None)
         if isinstance(activity, UsageActivity):
             activity.snapshot_applied(snap)
             self._record_usage_rows()
-        if not self.restored_snapshot_pending():
-            return
-
+        restored_pending = self.restored_snapshot_pending()
         terminal_clear = bool(getattr(snap, "terminal_clear", False))
         listing_authoritative = terminal_clear or not bool(
             getattr(snap, "lfg_unavailable", False)
@@ -5929,12 +5926,14 @@ class OverlayWindow(QMainWindow):
         if roster_authoritative:
             self._restored_roster_pending = False
 
+        raid_context_changed = roster_authoritative and self._reconcile_party_raid_context()
         if reconcile_applicants:
             for applicant in self._state.applicants.values():
                 if applicant.fetch_status == "pending":
                     self._launch_fetch(applicant)
-        reveal_party = (
-            roster_authoritative and not terminal_clear and self._observe_live_party_roster()
+        reveal_party = not terminal_clear and self._observe_live_party_roster(
+            roster_authoritative=roster_authoritative,
+            applicants_authoritative=applicants_authoritative,
         )
         if reveal_party:
             self._schedule_party_load()
@@ -5943,12 +5942,14 @@ class OverlayWindow(QMainWindow):
                 if member.fetch_status == "pending":
                     self._launch_fetch(member)
 
+        if reconcile_applicants or reconcile_roster or reveal_party or raid_context_changed:
+            self._schedule_overlay_refresh(update_title=raid_context_changed, maybe_show=True)
+        if not restored_pending:
+            return
         if not self.restored_snapshot_pending():
             self._restored_snapshot_saved_at = None
             self._restored_snapshot_deadline = None
         self._refresh_health_label()
-        if reconcile_applicants or reconcile_roster or reveal_party:
-            self._schedule_overlay_refresh(update_title=False, maybe_show=True)
         self._update_foreground_polling()
         self._update_quota_polling()
 

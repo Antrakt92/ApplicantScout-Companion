@@ -2427,6 +2427,7 @@ def test_join_reveals_party_with_rows_before_enrichment(qtbot, tmp_path, open_wh
     state.party_members["friend-realm"] = _member("friend-realm", "Friend-Realm")
     win.on_roster_changed()
     win.on_roster_changed()
+    win.note_snapshot_applied(Snapshot(listing=None, version=None))
 
     qtbot.waitUntil(lambda: len(started) == 2)
     assert set(started) == set(state.party_members)
@@ -2438,6 +2439,7 @@ def test_join_reveals_party_with_rows_before_enrichment(qtbot, tmp_path, open_wh
     win.on_roster_changed()
     state.party_members["friend-realm"] = _member("friend-realm", "Friend-Realm")
     win.on_roster_changed()
+    win.note_snapshot_applied(Snapshot(listing=None, version=None))
     qtbot.waitUntil(lambda: len(started) == 3)
 
 
@@ -2449,6 +2451,7 @@ def test_offscreen_party_join_waits_for_wow_and_preserves_manual_tab(qtbot, tmp_
     state.party_members["host-realm"] = _member("host-realm", "Host-Realm")
     state.party_members["friend-realm"] = _member("friend-realm", "Friend-Realm")
     win.on_roster_changed()
+    win.note_snapshot_applied(Snapshot(listing=None, version=None))
     win._flush_overlay_refresh()
     assert not win.isVisible()
 
@@ -2460,6 +2463,49 @@ def test_offscreen_party_join_waits_for_wow_and_preserves_manual_tab(qtbot, tmp_
     win.on_roster_changed()
     win._flush_overlay_refresh()
     assert win._active_tab == "applicants"
+
+
+@pytest.mark.parametrize("resolution", ["cleared", "reconfirmed", "collapsed", "manual"])
+def test_join_waits_for_stale_applicants_to_be_resolved(qtbot, tmp_path, resolution):
+    state = AppState()
+    state.add_or_update(_app("42:1", "Applicant-Realm"))
+    win = _window(tmp_path, qtbot, state)
+    win._foreground_state = lambda: "game"
+    win._game_foreground = True
+    win.restore_from_launcher()
+
+    partial = Snapshot(listing=None, version=None, lfg_unavailable=True)
+    win.note_decode(partial)
+    state.party_members["host-realm"] = _member("host-realm", "Host-Realm")
+    state.party_members["friend-realm"] = _member("friend-realm", "Friend-Realm")
+    win.on_roster_changed()
+    win.note_snapshot_applied(partial)
+    win._flush_overlay_refresh()
+    assert win._active_tab == "applicants"
+
+    if resolution == "collapsed":
+        win.collapse_to_launcher()
+    elif resolution == "manual":
+        win._on_source_tab_changed("applicants")
+    elif resolution == "reconfirmed":
+        win.note_snapshot_applied(Snapshot(listing=None, version=None))
+
+    state.clear_all()
+    win.on_cleared()
+    # LFG is authoritative, but the newer capture may lack a fresh roster.
+    # The previously observed roster remains available.
+    fresh = Snapshot(listing=None, version=None, roster_unavailable=True)
+    win.note_decode(fresh)
+    win.note_snapshot_applied(fresh)
+    win._flush_overlay_refresh()
+
+    if resolution == "cleared":
+        assert win.isVisible() and win._active_tab == "party"
+        assert win._table.rowCount() == 2
+    elif resolution == "collapsed":
+        assert not win.isVisible()
+    else:
+        assert win.isVisible() and win._active_tab == "applicants"
 
 
 def test_initial_tab_stays_applicants_when_empty(qtbot, tmp_path):
