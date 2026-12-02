@@ -620,6 +620,39 @@ function Get-NormalizedUtf8SHA256 {
     return [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($Bytes))
 }
 
+function Remove-PortableStage {
+    param([string]$Path, [string]$BuildRoot)
+
+    $Directory = [System.IO.Path]::GetFullPath($Path)
+    $BuildRoot = [System.IO.Path]::GetFullPath($BuildRoot).TrimEnd('\')
+    if (-not [System.IO.Path]::GetDirectoryName($Directory).Equals(
+            $BuildRoot, [System.StringComparison]::OrdinalIgnoreCase) -or
+        (Split-Path -Leaf $Directory) -notmatch '^portable-stage-[0-9a-f]{32}$') {
+        throw "Refusing to remove portable staging directory outside the generated build path."
+    }
+
+    for ($Attempt = 1; $Attempt -le 3; $Attempt++) {
+        if (-not (Test-Path -LiteralPath $Directory)) {
+            return
+        }
+        if (Test-PathTreeHasReparsePoint -LeafPath $Directory -TrustedRoot $BuildRoot) {
+            throw "Refusing to remove a redirected portable staging directory."
+        }
+        try {
+            Remove-Item -LiteralPath $Directory -Recurse -Force -ErrorAction Stop
+            return
+        }
+        catch [System.IO.IOException] {
+            # A brief file lock can surface as a sharing violation or DIR_NOT_EMPTY.
+            $Code = $_.Exception.HResult -band 0xffff
+            if ($Attempt -eq 3 -or $Code -notin @(32, 33, 145)) {
+                throw
+            }
+            Start-Sleep -Milliseconds (100 * $Attempt)
+        }
+    }
+}
+
 function Find-InnoSetupCompiler {
     $ExpectedVersion = "6.7.1"
     # Pinned from Files/ISPPBuiltins.iss at the official is-6_7_1 source tag
@@ -816,6 +849,7 @@ if (-not $SkipPortable) {
         Remove-Item -LiteralPath $Archive
     }
     $PortableStageRoot = Join-Path $RepoRoot ("build\portable-stage-" + [guid]::NewGuid().ToString("N"))
+    $PortableFailed = $false
     try {
         New-Item -ItemType Directory -Path $PortableStageRoot | Out-Null
         Copy-Item -LiteralPath $AppDir -Destination $PortableStageRoot -Recurse
@@ -832,17 +866,19 @@ if (-not $SkipPortable) {
         Rename-Item -LiteralPath $PortableExe -NewName "ApplicantScoutCompanion.exe"
         Compress-Archive -LiteralPath $PortableAppDir -DestinationPath $Archive -Force
     }
+    catch {
+        $PortableFailed = $true
+        throw
+    }
     finally {
-        if (Test-Path -LiteralPath $PortableStageRoot) {
-            $BuildRoot = [System.IO.Path]::GetFullPath((Join-Path $RepoRoot "build")).TrimEnd([System.IO.Path]::DirectorySeparatorChar)
-            $ResolvedStageRoot = (Resolve-Path -LiteralPath $PortableStageRoot).Path
-            $BuildPrefix = $BuildRoot + [System.IO.Path]::DirectorySeparatorChar
-            $StageLeaf = Split-Path -Leaf $ResolvedStageRoot
-            if (-not $ResolvedStageRoot.StartsWith($BuildPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
-                $StageLeaf -notmatch '^portable-stage-[0-9a-f]{32}$') {
-                throw "Refusing to remove portable staging directory outside the generated build path."
+        try {
+            Remove-PortableStage -Path $PortableStageRoot -BuildRoot (Join-Path $RepoRoot "build")
+        }
+        catch {
+            if (-not $PortableFailed) {
+                throw
             }
-            Remove-Item -LiteralPath $ResolvedStageRoot -Recurse -Force
+            Write-Warning "Portable staging cleanup also failed: $($_.Exception.Message)"
         }
     }
 }

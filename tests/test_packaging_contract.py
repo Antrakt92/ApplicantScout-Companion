@@ -625,6 +625,75 @@ def test_artifact_name_contract_stays_aligned():
     assert "checksum_url" in updater
 
 
+@pytest.mark.parametrize(
+    ("failure_codes", "attempts", "succeeds", "nested"),
+    [
+        ("145,32", 3, True, False),
+        ("145,145,145", 3, False, False),
+        ("5", 1, False, False),
+        ("145", 0, False, True),
+    ],
+)
+def test_portable_stage_cleanup_retries_only_transient_windows_errors(
+    tmp_path, failure_codes, attempts, succeeds, nested,
+):
+    shell = shutil.which("pwsh")
+    if sys.platform != "win32" or shell is None:
+        pytest.skip("requires PowerShell on Windows")
+    build_root = tmp_path / "build"
+    parent = build_root / "nested" if nested else build_root
+    stage = parent / ("portable-stage-" + "0" * 32)
+    stage.mkdir(parents=True)
+    (stage / "sample.txt").write_text("staged", encoding="utf-8")
+    harness = tmp_path / "cleanup.ps1"
+    harness.write_text(
+        r"""
+param([string]$BuildScript, [string]$Stage, [string]$Root, [string]$FailureCodes)
+$ErrorActionPreference = 'Stop'
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($BuildScript, [ref]$null, [ref]$null)
+foreach ($name in @('Test-PathTreeHasReparsePoint', 'Remove-PortableStage')) {
+    $definition = $ast.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+    }, $false)
+    . ([ScriptBlock]::Create($definition.Extent.Text))
+}
+$script:failures = $FailureCodes.Split(',')
+$script:attempts = 0
+function Remove-Item {
+    [CmdletBinding()]
+    param([string]$LiteralPath, [switch]$Recurse, [switch]$Force)
+    $script:attempts++
+    if ($script:attempts -le $script:failures.Count) {
+        $code = [int]$script:failures[$script:attempts - 1]
+        throw [System.IO.IOException]::new('simulated cleanup failure', (0x80070000 -bor $code))
+    }
+    Microsoft.PowerShell.Management\Remove-Item -LiteralPath $LiteralPath -Recurse:$Recurse -Force:$Force
+}
+try {
+    Remove-PortableStage -Path $Stage -BuildRoot $Root
+}
+finally {
+    Write-Output "ATTEMPTS=$script:attempts"
+}
+""",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [
+            shell, "-NoProfile", "-NonInteractive", "-File", str(harness),
+            str(REPO_ROOT / "scripts/build-windows.ps1"), str(stage), str(build_root), failure_codes,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert f"ATTEMPTS={attempts}" in result.stdout, result.stdout + result.stderr
+    assert (result.returncode == 0) is succeeds
+    assert stage.exists() is not succeeds
+
+
 def test_windows_build_supports_optional_installer_signing_before_checksum():
     build_script = _read_repo_text("scripts/build-windows.ps1")
     signer = _read_repo_text("scripts/sign-windows-installer.ps1")
