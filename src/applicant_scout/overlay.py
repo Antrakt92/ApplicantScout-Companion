@@ -5936,8 +5936,12 @@ class OverlayWindow(QMainWindow):
         reveal_party = (
             roster_authoritative and not terminal_clear and self._observe_live_party_roster()
         )
-        if reconcile_roster or reveal_party:
+        if reveal_party:
             self._schedule_party_load()
+        elif reconcile_roster and not self._party_load_pending:
+            for member in self._state.party_members.values():
+                if member.fetch_status == "pending":
+                    self._launch_fetch(member)
 
         if not self.restored_snapshot_pending():
             self._restored_snapshot_saved_at = None
