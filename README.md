@@ -28,7 +28,7 @@ experience in one table, with missing data clearly marked.
 [ApplicantScout WoW addon](https://www.curseforge.com/wow/addons/applicantscout-lfg-overlay).
 You need both installed and running to receive group data.**
 
-For WoW Retail Midnight 12.1.5, including The Unbinding of Kith'ix.
+Targets WoW Retail Midnight 12.1.7, including The Unbinding of Kith'ix.
 Install the addon in the active client's AddOns folder and select its
 `Screenshots` folder in Companion Settings.
 The companion watches one selected client at a time.
