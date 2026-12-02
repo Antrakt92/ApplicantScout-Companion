@@ -9,6 +9,8 @@ import math
 import os
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, asdict, field, replace
 from datetime import timezone
 from email.utils import parsedate_to_datetime
@@ -398,13 +400,20 @@ def _client_fingerprint(client_id: str, client_secret: str) -> str:
     return hashlib.sha256(normalized).hexdigest()
 
 
+class _TokenCachePublicationRetired(Exception):
+    """The token or credential owner changed while a cache write was staged."""
+
+
 class WCLAuth:
     """Manages OAuth client_credentials token, refreshes when near expiry."""
 
     _cache_ownership_lock = threading.Lock()
     _cache_owner_generation_by_path: dict[str, int] = {}
 
-    def __init__(self, client_id: str, client_secret: str, cache_dir: Path):
+    def __init__(
+        self, client_id: str, client_secret: str, cache_dir: Path, *,
+        defer_token_load: bool = False,
+    ):
         self._client_id = client_id
         self._client_secret = client_secret
         self._client_fingerprint = _client_fingerprint(client_id, client_secret)
@@ -419,12 +428,6 @@ class WCLAuth:
             self._cache_owner_generation_by_path[self._token_cache_key] = (
                 self._cache_owner_generation
             )
-        cached_token_ready = (
-            not self._token_path.exists() or apply_private_file_mode(self._token_path)
-        )
-        if not cached_token_ready:
-            _log.warning("Cached OAuth token protection failed; ignoring the cached token.")
-        self._token: Optional[_Token] = self._load_cached() if cached_token_ready else None
         # Two QRunnable workers can hit get_token() simultaneously for the
         # first request after token expiry. Without this lock both would call
         # _refresh — wasted HTTP roundtrip + theoretical race on token.json
@@ -433,16 +436,33 @@ class WCLAuth:
         self._refresh_lock = threading.Lock()
         self._token_state_lock = threading.Lock()
         self._invalidate_generation = 0
+        self._token: Optional[_Token] = None
+        self._token_preload_pending = True
+        if not defer_token_load:
+            self._load_token_if_needed()
+
+    def _load_token_if_needed(self) -> None:
+        # Lazy callers hold the refresh lock so loading and refresh stay ordered.
+        with self._token_state_lock:
+            if not self._token_preload_pending:
+                return
+            self._token_preload_pending = False
+            load_generation = self._invalidate_generation
+        with self._cache_ownership_lock:
+            if not self._owns_token_cache():
+                return
+        token = self._load_cached()
+        with self._token_state_lock:
+            if load_generation == self._invalidate_generation:
+                self._token = token
 
     def _load_cached(self) -> Optional[_Token]:
-        # Failure must not propagate — _load_cached runs synchronously inside
-        # WCLAuth.__init__, which is called BEFORE the GUI even paints.
-        # Permission-denied / antivirus-quarantined token.json would
-        # otherwise crash the app at startup with a stacktrace the user
-        # can't recover from. Treat any read failure as "no cached token";
-        # _refresh will fetch a fresh one on first need.
+        # Cache read failures must not prevent startup or a fresh OAuth request.
         try:
             if not self._token_path.exists():
+                return None
+            if not apply_private_file_mode(self._token_path):
+                _log.warning("Cached OAuth token protection failed; ignoring the cached token.")
                 return None
             data = json.loads(self._token_path.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
@@ -480,19 +500,33 @@ class WCLAuth:
         # propagating OSError up through fetch_character_ranks and surfacing
         # "Permission denied: token.json" to the user as a WCL fetch error.
         with self._cache_ownership_lock:
-            if (
-                self._cache_owner_generation_by_path.get(self._token_cache_key)
-                != self._cache_owner_generation
-            ):
+            if not self._owns_token_cache():
                 return
-            try:
-                atomic_write_text(
-                    self._token_path,
-                    json.dumps(asdict(token)),
-                    private=True,
-                )
-            except OSError as e:
-                _log.warning("Could not persist OAuth token cache: %s", e)
+        try:
+            atomic_write_text(
+                self._token_path,
+                json.dumps(asdict(token)),
+                private=True,
+                publication_guard=lambda: self._cache_publication_guard(token),
+            )
+        except _TokenCachePublicationRetired:
+            pass
+        except OSError as e:
+            _log.warning("Could not persist OAuth token cache: %s", e)
+
+    def _owns_token_cache(self) -> bool:
+        return (
+            self._cache_owner_generation_by_path.get(self._token_cache_key)
+            == self._cache_owner_generation
+        )
+
+    @contextmanager
+    def _cache_publication_guard(self, token: _Token) -> Iterator[None]:
+        # Only the rename serializes with invalidation and credential promotion.
+        with self._token_state_lock, self._cache_ownership_lock:
+            if self._token is not token or not self._owns_token_cache():
+                raise _TokenCachePublicationRetired
+            yield
 
     def get_token(self) -> str:
         """Returns valid access token, refreshing if within 60s of expiry."""
@@ -501,6 +535,7 @@ class WCLAuth:
         if token and token.expires_at - 60 > time.time():
             return token.access_token
         with self._refresh_lock:
+            self._load_token_if_needed()
             # Double-check inside the lock: a parallel caller may have just
             # refreshed; if so we serve the new token without firing again.
             token = self._token
@@ -511,6 +546,7 @@ class WCLAuth:
     def probe_online(self) -> None:
         """Verify credentials online while preserving a usable token on failure."""
         with self._refresh_lock:
+            self._load_token_if_needed()
             self._refresh()
 
     def invalidate(self, rejected_token: str | None = None) -> None:
@@ -522,6 +558,7 @@ class WCLAuth:
                 return
             self._invalidate_generation += 1
             self._token = None
+            self._token_preload_pending = False
             # Keep deletion ordered before a parallel refresh publishes its cache.
             self._delete_cached_token()
 
@@ -534,12 +571,6 @@ class WCLAuth:
                 return token.access_token
             self._token = token
         self._save_cached(token)
-        with self._token_state_lock:
-            stale_after_save = refresh_generation != self._invalidate_generation
-            if stale_after_save:
-                self._token = None
-        if stale_after_save:
-            self._delete_cached_token()
         return token.access_token
 
     def _request_token(self) -> _Token:
@@ -610,16 +641,12 @@ class WCLAuth:
 
     def _delete_cached_token(self) -> None:
         with self._cache_ownership_lock:
-            if (
-                self._cache_owner_generation_by_path.get(self._token_cache_key)
-                != self._cache_owner_generation
-            ):
+            if not self._owns_token_cache():
                 return
-            if self._token_path.exists():
-                try:
-                    self._token_path.unlink()
-                except OSError as exc:
-                    _log.debug("Could not delete cached OAuth token: %s", exc)
+            try:
+                self._token_path.unlink(missing_ok=True)
+            except OSError as exc:
+                _log.debug("Could not delete cached OAuth token: %s", exc)
 
 
 class _WCLError(Exception):

@@ -5024,6 +5024,7 @@ def _commit_settings_apply(ctx: SettingsApplyCtx) -> _SettingsApplyResult:
             new_cfg.wcl_client_id,
             new_cfg.wcl_client_secret,
             new_cfg.cache_dir,
+            defer_token_load=True,
         )
         ctx.wcl_client.reconfigure_auth(new_auth, validated=True)
     elif credentials_validated_for_active:

@@ -1,9 +1,15 @@
 """Coalesced settings preserve the last committed runtime/disk transaction."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
+import json
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
 
 import applicant_scout.__main__ as main_mod
+import applicant_scout.wcl as wcl_mod
 from applicant_scout.config import Config, read_user_config_values, save_config_values
 
 
@@ -177,6 +183,63 @@ def test_promoted_credentials_survive_later_draft_commit_failure(monkeypatch, tm
     workers.pop(0)()
     assert current[0].region == "US"
     assert cfg.config_path.read_bytes() == baseline[0]
+
+
+def test_credential_promotion_does_not_wait_for_retired_cache_write(monkeypatch, tmp_path):
+    cfg = _setup(monkeypatch, tmp_path)
+    old_auth = wcl_mod.WCLAuth(cfg.wcl_client_id, cfg.wcl_client_secret, cfg.cache_dir)
+    values = _values(cfg, wcl_client_id="replacement-client")
+    prepared = main_mod._prepare_settings_apply(cfg=cfg, values=values, apply_credentials=True)
+    write_started = threading.Event()
+    release_write = threading.Event()
+    original_write = wcl_mod.atomic_write_text
+    original_load = wcl_mod.WCLAuth._load_cached
+    cache_reads = []
+
+    def request_token(auth):
+        return wcl_mod._Token(
+            access_token=auth._client_id,
+            expires_at=time.time() + 3600,
+            client_fingerprint=auth._client_fingerprint,
+        )
+
+    def stall_old_write(path, content, **kwargs):
+        if json.loads(content)["access_token"] == cfg.wcl_client_id:
+            original_guard = kwargs.pop("publication_guard", None) or nullcontext
+
+            @contextmanager
+            def stalled_publication():
+                write_started.set()
+                assert release_write.wait(10)
+                with original_guard():
+                    yield
+
+            kwargs["publication_guard"] = stalled_publication
+        original_write(path, content, **kwargs)
+
+    def record_cache_read(auth):
+        cache_reads.append(auth)
+        return original_load(auth)
+
+    monkeypatch.setattr(wcl_mod.WCLAuth, "_request_token", request_token)
+    monkeypatch.setattr(wcl_mod.WCLAuth, "_load_cached", record_cache_read)
+    monkeypatch.setattr(wcl_mod, "atomic_write_text", stall_old_write)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        old_fetch = pool.submit(old_auth.get_token)
+        try:
+            assert write_started.wait(5)
+            committed = pool.submit(_commit, prepared, values).result(timeout=2)
+            assert not old_fetch.done()
+            assert cache_reads == []
+            assert committed.auth.get_token() == values.wcl_client_id
+            assert cache_reads == [committed.auth]
+        finally:
+            release_write.set()
+        assert old_fetch.result(timeout=5) == cfg.wcl_client_id
+
+    token_path = cfg.cache_dir / "token.json"
+    assert json.loads(token_path.read_text(encoding="utf-8"))["access_token"] == values.wcl_client_id
+    assert list(cfg.cache_dir.iterdir()) == [token_path]
 
 
 def test_callback_error_after_runtime_promotion_advances_baseline(monkeypatch, tmp_path):
