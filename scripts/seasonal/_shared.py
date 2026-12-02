@@ -26,7 +26,7 @@ def fetch_wago_csv(url: str, table_name: str, required_columns: frozenset[str]) 
         raise SeasonalScriptError(
             f"Wago {table_name} HTTP {response.status_code}: {response.text[:200]}"
         )
-    text = response.text
+    text = response.text.removeprefix("\ufeff")
     try:
         header = next(csv.reader(io.StringIO(text), strict=True), [])
     except csv.Error as exc:
@@ -36,6 +36,11 @@ def fetch_wago_csv(url: str, table_name: str, required_columns: frozenset[str]) 
     if not required_columns.issubset(header):
         raise SeasonalScriptError(
             f"Wago response does not look like {table_name} CSV"
+        )
+    duplicates = sorted(name for name in required_columns if header.count(name) > 1)
+    if duplicates:
+        raise SeasonalScriptError(
+            f"Wago {table_name} CSV has duplicate required columns: {', '.join(duplicates)}"
         )
     return text
 

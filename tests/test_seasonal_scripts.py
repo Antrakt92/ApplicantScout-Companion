@@ -162,6 +162,23 @@ def test_activity_fetch_accepts_localized_columns_before_id(monkeypatch: pytest.
     ) == {1760: "Magisters' Terrace"}
 
 
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [("\ufeffID,Name\n1,Sample\n", None), ("ID,Name,ID\n1,Sample,2\n", "duplicate.*ID")],
+)
+def test_wago_csv_header_handles_bom_and_duplicate_required_columns(monkeypatch, body, error):
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda _request: httpx.Response(200, text=body),
+    ))
+    monkeypatch.setattr(seasonal_shared.httpx, "Client", lambda **_kwargs: client)
+    arguments = ("https://wago.invalid/table", "Table", frozenset({"ID", "Name"}))
+    if error is None:
+        assert seasonal_shared.fetch_wago_csv(*arguments) == "ID,Name\n1,Sample\n"
+    else:
+        with pytest.raises(seasonal_shared.SeasonalScriptError, match=error):
+            seasonal_shared.fetch_wago_csv(*arguments)
+
+
 def test_extract_mplus_activity_mapping_selects_current_group_with_keystone_row():
     csv_text = _activity_csv(
         '99,Magisters\' Terrace (Heroic),Heroic,2,20,585,2,1,5,0',
