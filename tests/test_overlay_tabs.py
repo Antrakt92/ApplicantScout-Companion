@@ -519,7 +519,8 @@ def test_source_controls_fit_minimum_window_and_restore_on_resize(
         + key_editor.fontMetrics().horizontalAdvance(bar._key_spin.text())
     )
     assert key_editor.contentsRect().width() >= required_text_width
-    win.activateWindow()
+    # Exercise Qt's focus styling without requiring Windows to grant foreground activation.
+    QApplication.setActiveWindow(win)
     bar._key_spin.setFocus()
     qtbot.waitUntil(bar._key_spin.hasFocus)
     assert bar._key_control.property("keyFocused") is True

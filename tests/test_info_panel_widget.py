@@ -3197,8 +3197,8 @@ def test_footer_chips_and_resize_grip_do_not_clip_or_overlap(qtbot, tmp_path):
         ),
     )
     qtbot.addWidget(window)
+    qtbot.addWidget(window._launcher)
     footer = window._status_label.parentWidget()
-    assert footer is not None
     cases = (
         ("WCL 100%", "critical", "Auth offline", "warning", "Addon update", "warning"),
         ("WCL 12 active", "active", "Auth failed", "critical", "Shot failed", "critical"),
@@ -3208,6 +3208,7 @@ def test_footer_chips_and_resize_grip_do_not_clip_or_overlap(qtbot, tmp_path):
     )
 
     try:
+        assert footer is not None
         assert window.maximumWidth() >= overlay_mod.STATUS_ROW_SINGLE_LINE_MIN_WIDTH
         window.show()
         qtbot.waitUntil(window.isVisible, timeout=1000)
@@ -3281,7 +3282,10 @@ def test_footer_chips_and_resize_grip_do_not_clip_or_overlap(qtbot, tmp_path):
         )
         assert window._size_grip.accessibleName() == "Resize ApplicantScout overlay"
     finally:
-        client.close()
+        try:
+            window.shutdown_fetches()
+        finally:
+            client.close()
 
 
 def test_compact_metric_table_exposes_horizontal_overflow_scrollbar(qtbot, tmp_path):
