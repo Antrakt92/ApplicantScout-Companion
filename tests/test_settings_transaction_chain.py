@@ -195,6 +195,16 @@ def test_credential_promotion_does_not_wait_for_retired_cache_write(monkeypatch,
     original_write = wcl_mod.atomic_write_text
     original_load = wcl_mod.WCLAuth._load_cached
     cache_reads = []
+    token_path = cfg.cache_dir / "token.json"
+    original_write(
+        token_path,
+        json.dumps({
+            "access_token": "previous-cached-token",
+            "expires_at": time.time() + 3600,
+            "client_fingerprint": old_auth._client_fingerprint,
+        }),
+        private=True,
+    )
 
     def request_token(auth):
         return wcl_mod._Token(
@@ -237,7 +247,6 @@ def test_credential_promotion_does_not_wait_for_retired_cache_write(monkeypatch,
             release_write.set()
         assert old_fetch.result(timeout=5) == cfg.wcl_client_id
 
-    token_path = cfg.cache_dir / "token.json"
     assert json.loads(token_path.read_text(encoding="utf-8"))["access_token"] == values.wcl_client_id
     assert list(cfg.cache_dir.iterdir()) == [token_path]
 

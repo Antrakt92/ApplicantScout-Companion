@@ -451,6 +451,14 @@ class WCLAuth:
         with self._cache_ownership_lock:
             if not self._owns_token_cache():
                 return
+        try:
+            if not self._token_path.exists():
+                return
+            if not apply_private_file_mode(self._token_path):
+                _log.warning("Cached OAuth token protection failed; ignoring the cached token.")
+                return
+        except OSError:
+            return
         token = self._load_cached()
         with self._token_state_lock:
             if load_generation == self._invalidate_generation:
@@ -459,11 +467,6 @@ class WCLAuth:
     def _load_cached(self) -> Optional[_Token]:
         # Cache read failures must not prevent startup or a fresh OAuth request.
         try:
-            if not self._token_path.exists():
-                return None
-            if not apply_private_file_mode(self._token_path):
-                _log.warning("Cached OAuth token protection failed; ignoring the cached token.")
-                return None
             data = json.loads(self._token_path.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
                 return None

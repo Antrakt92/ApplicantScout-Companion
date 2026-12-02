@@ -10,7 +10,10 @@ import applicant_scout.__main__ as main_mod
 
 
 @pytest.mark.parametrize("secured", [False, True])
-def test_oauth_reads_existing_token_only_after_verified_protection(monkeypatch, tmp_path, secured):
+@pytest.mark.parametrize("deferred", [False, True])
+def test_oauth_reads_existing_token_only_after_verified_protection(
+    monkeypatch, tmp_path, secured, deferred,
+):
     token_path = tmp_path / "token.json"
     token_path.write_text("synthetic token cache", encoding="utf-8")
     reads = []
@@ -19,8 +22,16 @@ def test_oauth_reads_existing_token_only_after_verified_protection(monkeypatch, 
         wcl, "apply_private_file_mode",
         lambda path: protection.append(path) or secured,
     )
-    monkeypatch.setattr(wcl.WCLAuth, "_load_cached", lambda self: reads.append(self._token_path))
-    auth = wcl.WCLAuth("fixture-id", "fixture-secret", tmp_path)
+    def read_cache(auth):
+        assert protection == [token_path]
+        reads.append(auth._token_path)
+
+    monkeypatch.setattr(wcl.WCLAuth, "_load_cached", read_cache)
+    auth = wcl.WCLAuth("fixture-id", "fixture-secret", tmp_path, defer_token_load=deferred)
+    if deferred:
+        assert protection == reads == []
+        monkeypatch.setattr(auth, "_refresh", lambda: "fresh-fixture-token")
+        assert auth.get_token() == "fresh-fixture-token"
     assert auth._token is None
     assert protection == [token_path]
     assert reads == ([token_path] if secured else [])
