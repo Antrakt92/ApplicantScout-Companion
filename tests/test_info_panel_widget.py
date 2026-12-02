@@ -1702,6 +1702,58 @@ def test_raid_detail_retryable_failure_shows_cooldown_status_after_done(
         window.close()
 
 
+def test_raid_detail_cooldown_rearms_for_later_visible_failure(qtbot, tmp_path, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(overlay_mod.time, "monotonic", lambda: now[0])
+    prefs = MetricPreferences(
+        mplus=False, raid_normal=False, raid_heroic=False, raid_mythic=True,
+    )
+    client = WCLClient(WCLAuth("client", "secret", tmp_path), metric_preferences=prefs)
+    state = AppState()
+    state.listing = _raid_listing()
+    first = _app(name="First-Ravencrest")
+    second = _app(applicant_id="43", name="Second-Ravencrest")
+    state.add_or_update(first)
+    state.add_or_update(second)
+    window = OverlayWindow(state, client, CharacterCache(tmp_path), tmp_path, metric_preferences=prefs)
+    qtbot.addWidget(window)
+    qtbot.addWidget(window._launcher)
+    window._pool = None
+
+    def failed(applicant):
+        resolved = window._current_raid_boss_fetch_for(applicant)
+        assert resolved is not None
+        window._on_raid_boss_fetch_done(resolved[0], {}, "network", overlay_mod.WCL_ERROR_NETWORK)
+
+    def fire_timer(at):
+        now[0] = at
+        window._raid_boss_retry_timer.stop()
+        window._raid_boss_retry_timer.timeout.emit()
+
+    try:
+        window._refresh_table()
+        failed(first)
+        now[0] = 101.0
+        window._hover_id = second.applicant_id
+        failed(second)
+        panel = window._panel
+        assert panel._status_label.text() == "Raid boss details on cooldown…"
+        assert panel._wcl_retry_button.isHidden()
+
+        fire_timer(101.5)
+        assert panel._status_label.text() == "Raid boss details on cooldown…"
+        assert window._raid_boss_retry_timer.isActive()
+
+        fire_timer(102.5)
+        assert panel._status_label.text() == "Boss details not loaded"
+        assert not panel._wcl_retry_button.isHidden()
+        assert not window._raid_boss_retry_timer.isActive()
+        assert window._raid_boss_fetches_in_flight == {}
+    finally:
+        window.shutdown_fetches()
+        client.close()
+
+
 def test_raid_detail_permanent_failure_shows_unavailable_without_requeue(
     qtbot, tmp_path
 ):

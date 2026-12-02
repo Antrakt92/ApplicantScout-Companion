@@ -10,6 +10,7 @@ import sys
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from math import ceil
 from pathlib import Path
 
 import httpx
@@ -8067,6 +8068,19 @@ class OverlayWindow(QMainWindow):
     def _retry_ready_raid_boss_fetches(self) -> None:
         if self._closed:
             return
+        now = time.monotonic()
+        next_expiry = None
+        for key, failure in list(self._raid_boss_fetch_failures.items()):
+            expires_at = failure.expires_at
+            if expires_at is None:
+                continue
+            if expires_at <= now:
+                self._raid_boss_fetch_failures.pop(key)
+            elif next_expiry is None or expires_at < next_expiry:
+                next_expiry = expires_at
+        if next_expiry is not None:
+            # A coarse Qt timer can wake before its monotonic deadline.
+            self._schedule_raid_boss_retry(ceil((next_expiry - now) * 1000))
         self._sync_delegate_and_panel()
 
     def _record_fetch_connection_status(
