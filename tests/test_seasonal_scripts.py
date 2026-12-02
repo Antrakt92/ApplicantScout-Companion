@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 import subprocess
 import sys
@@ -14,17 +15,66 @@ from applicant_scout.constants import (
     CURRENT_RAID_ENCOUNTERS,
     CURRENT_RAID_ENCOUNTER_ZONE_IDS,
     CURRENT_RAID_ZONE_ID,
+    MPLUS_CHALLENGE_MAP_ID_TO_DUNGEON_NAME,
     MPLUS_ENCOUNTERS,
+    MPLUS_RAIDERIO_DUNGEON_ORDER,
 )
 from scripts.seasonal import (
     _shared as seasonal_shared,
     get_mplus_activity_ids,
     get_mplus_challenge_map_ids,
+    verify_rio_season,
     verify_wcl_season,
 )
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _rio_season(slug: str, start: str, end: str) -> dict[str, Any]:
+    map_by_name = {name: key for key, name in MPLUS_CHALLENGE_MAP_ID_TO_DUNGEON_NAME.items()}
+    return {
+        "slug": slug,
+        "starts": {"eu": start},
+        "ends": {"eu": end},
+        "dungeons": [
+            {"id": provider_id, "challenge_mode_id": map_by_name[name], "name": name}
+            for provider_id, name in enumerate(MPLUS_RAIDERIO_DUNGEON_ORDER, start=1)
+        ],
+    }
+
+
+def test_rio_season_changes_only_when_new_ladder_opens():
+    current = _rio_season("season-mn-2", "2026-08-19T04:00:00Z", "2030-01-01T00:00:00Z")
+    future = _rio_season("season-mn-3", "2027-01-13T04:00:00Z", "2030-01-01T00:00:00Z")
+    event = {"slug": "season-mn-2-break-the-meta"}
+    payload = {"seasons": [event, future, current]}
+
+    before_open = datetime.fromisoformat("2027-01-13T03:59:59Z")
+    assert verify_rio_season.verify_active_season(payload, now=before_open) == "season-mn-2"
+
+    opening = datetime.fromisoformat("2027-01-13T04:00:00Z")
+    with pytest.raises(seasonal_shared.SeasonalScriptError, match="active season is Midnight Season 3"):
+        verify_rio_season.verify_active_season(payload, now=opening)
+
+
+@pytest.mark.parametrize("difference", ["new_map", "reordered_provider_ids", "duplicate_provider_id"])
+def test_rio_season_rejects_live_dungeon_drift(difference):
+    season = _rio_season("season-mn-2", "2026-08-19T04:00:00Z", "2030-01-01T00:00:00Z")
+    first, second = season["dungeons"][:2]
+    if difference == "new_map":
+        first["challenge_mode_id"] = 99999
+        message = "active challenge maps differ"
+    elif difference == "reordered_provider_ids":
+        first["id"], second["id"] = second["id"], first["id"]
+        message = "packed dungeon order changed"
+    else:
+        second["id"] = first["id"]
+        message = "duplicate dungeon identity"
+    with pytest.raises(seasonal_shared.SeasonalScriptError, match=message):
+        verify_rio_season.verify_active_season(
+            {"seasons": [season]}, now=datetime.fromisoformat("2026-12-02T12:00:00Z"),
+        )
 
 
 @pytest.mark.parametrize(

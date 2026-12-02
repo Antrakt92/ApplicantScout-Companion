@@ -93,6 +93,9 @@ if ($SeasonalOnlineChecks) {
     Invoke-NativeChecked -Label "Seasonal challenge map IDs" -Command {
         & $Python scripts\seasonal\get_mplus_challenge_map_ids.py --check
     }
+    Invoke-NativeChecked -Label "Raider.IO active season and dungeon order" -Command {
+        & $Python scripts\seasonal\verify_rio_season.py
+    }
 }
 else {
     Write-Host "== Seasonal online checks skipped =="
