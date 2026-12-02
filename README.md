@@ -23,6 +23,8 @@
 Compare Mythic+ and raid applicants, inspect players who applied together, and
 review your current party or raid. ApplicantScout puts their logs, scores, and
 experience in one table, with missing data clearly marked.
+When you join a group with WoW in focus, Party opens and shows names while
+rankings load.
 
 **This free Windows app works with the
 [ApplicantScout WoW addon](https://www.curseforge.com/wow/addons/applicantscout-lfg-overlay).

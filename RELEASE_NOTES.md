@@ -1,5 +1,31 @@
 # ApplicantScout Companion Release Notes
 
+## 0.25.0 - 02-Dec-2026 — Party opens when you join
+
+Paired release with ApplicantScout addon `0.14.12`.
+
+Supports Retail 12.1.7. The screenshot and QR format remains compatible with previous supported versions.
+
+### Added
+
+- Open Party automatically when you join a group and WoW is in focus. Member names appear first, with placeholders until rankings arrive. Manually collapsing the overlay keeps it closed for that group.
+
+### Fixed
+
+- Clear stale raid context when the roster changes, honor active applicants and manual tab selection, and keep a pinned Party member when a listing clears.
+- Count each Mythic+ dungeon once when rankings contain duplicate entries. Resolve conflicting results for the same key conservatively.
+- Recover missed Windows screenshot notifications and retain screenshots until the active overlay accepts them. Keep WoW sync running if a screenshot-folder change fails.
+- Share Warcraft Logs sign-in retries across pending lookups while keeping cached results available. Keep raid detail retries and settings changes responsive.
+- Open the requested Explorer folder once. Keep update progress confined to the installer staging folder and verify that the launched build was installed.
+
+### Windows packaging
+
+- Update the bundled Qt runtime, Windows screenshot watcher, HTTP client and certificate data.
+
+### Paired addon
+
+- Send group names while specializations are still loading, preserve queued updates during screenshot completion and keep the QR frame positioned across UI scale changes.
+
 ## 0.24.9 - 18-Nov-2026 — Reliable screenshot and overlay updates
 
 Paired release with ApplicantScout addon `0.14.11`.
