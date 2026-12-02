@@ -4126,6 +4126,10 @@ class OverlayWindow(QMainWindow):
         self._launcher_foreground_grace_until = 0.0
         self._launcher_visible_after_non_game_foreground = False
         self._collapsed_to_launcher = False
+        self._party_roster_confirmed = len(self._state.party_members) > 1
+        self._party_join_pending = False
+        self._party_load_pending = False
+        self._source_tab_manually_selected = False
         self._closed = False
         self._fetch_shutdown_result: bool | None = None
         self._launcher = OverlayLauncher()
@@ -4724,6 +4728,8 @@ class OverlayWindow(QMainWindow):
         if self._closed:
             return
         self._collapsed_to_launcher = True
+        self._party_join_pending = False
+        self._source_tab_manually_selected = False
         self.hide()
         # Manual tab choice is per-visible-session: forget it on hide so the
         # next show/restore re-evaluates from current counts.
@@ -4762,6 +4768,8 @@ class OverlayWindow(QMainWindow):
         if self._closed:
             return
         self._collapsed_to_launcher = True
+        self._party_join_pending = False
+        self._source_tab_manually_selected = False
         self.hide()
         # See show_launcher_only: manual tab choice does not survive hide.
         self._source_tab_initialized = False
@@ -4854,6 +4862,7 @@ class OverlayWindow(QMainWindow):
         )
         self._launcher_visible_after_non_game_foreground = False
         self._collapsed_to_launcher = False
+        self._party_join_pending = False
         self._reevaluate_source_tab_for_show()
         self.show()
         self.raise_()
@@ -5141,6 +5150,9 @@ class OverlayWindow(QMainWindow):
         # LAUNCHER_FOREGROUND_GRACE_S so it never covers non-game apps.
         # The badge path above keeps its own grace.
         if foreground == self._game_foreground:
+            if foreground and self._party_join_pending:
+                self._maybe_show()
+                return
             if (
                 not foreground
                 and self._is_overlay_effectively_hidden()
@@ -5175,6 +5187,9 @@ class OverlayWindow(QMainWindow):
             self._update_foreground_polling()
             return
         self._launcher_visible_after_non_game_foreground = False
+        if self._party_join_pending:
+            self._maybe_show()
+            return
         if self._is_overlay_effectively_hidden():
             self._launcher.show_at(self._default_launcher_position())
         else:
@@ -5188,6 +5203,8 @@ class OverlayWindow(QMainWindow):
 
     def _on_source_tab_changed(self, key: str) -> None:
         self._source_tab_initialized = True
+        self._source_tab_manually_selected = True
+        self._party_join_pending = False
         if key == self._active_tab:
             return
         self._select_tab_state(key)
@@ -5752,9 +5769,16 @@ class OverlayWindow(QMainWindow):
                 # preserved raid listing no longer describes this group.
                 self._last_raid_listing = None
             self._last_authoritative_roster_is_raid = current_roster_is_raid
+        reveal_party = self._observe_live_party_roster()
+        if reveal_party:
+            self._schedule_party_load()
         for member in self._state.party_members.values():
             self._retire_inapplicable_fetches(member)
-            if member.fetch_status == "pending" and not self._restored_roster_pending:
+            if (
+                member.fetch_status == "pending"
+                and not self._restored_roster_pending
+                and not self._party_load_pending
+            ):
                 self._launch_fetch(member)
         if (
             self._manual_target_key is not None
@@ -5786,6 +5810,43 @@ class OverlayWindow(QMainWindow):
             update_title=True,
             maybe_show=self._active_tab == "party" and bool(self._state.party_members),
         )
+
+    def _observe_live_party_roster(self) -> bool:
+        if self._restored_roster_pending or self._last_decode_roster_unavailable:
+            return False
+        grouped = len(self._state.party_members) > 1
+        if grouped == self._party_roster_confirmed:
+            return False
+        self._party_roster_confirmed = grouped
+        if not grouped:
+            self._party_join_pending = False
+            return False
+        if self._state.count() or self._source_tab_manually_selected:
+            return False
+        self._source_tab_initialized = True
+        self._select_tab_state("party")
+        self._clear_role_filter()
+        self._party_join_pending = True
+        return True
+
+    def _schedule_party_load(self) -> None:
+        if self._party_load_pending:
+            return
+        self._party_load_pending = True
+        QTimer.singleShot(0, self, self._load_party_after_render)
+
+    def _load_party_after_render(self) -> None:
+        self._party_load_pending = False
+        if self._closed or self._restored_roster_pending:
+            return
+        self._flush_overlay_refresh()
+        changed = False
+        for member in self._state.party_members.values():
+            if member.fetch_status == "pending":
+                self._launch_fetch(member)
+                changed = changed or member.fetch_status not in ("pending", "loading")
+        if changed:
+            self._schedule_overlay_refresh(update_title=False)
 
     def note_decode(self, snap: object) -> None:
         """Slot for ScreenshotWatcher.snapshotReceived. Bumps the local last-
@@ -5872,16 +5933,17 @@ class OverlayWindow(QMainWindow):
             for applicant in self._state.applicants.values():
                 if applicant.fetch_status == "pending":
                     self._launch_fetch(applicant)
-        if reconcile_roster:
-            for member in self._state.party_members.values():
-                if member.fetch_status == "pending":
-                    self._launch_fetch(member)
+        reveal_party = (
+            roster_authoritative and not terminal_clear and self._observe_live_party_roster()
+        )
+        if reconcile_roster or reveal_party:
+            self._schedule_party_load()
 
         if not self.restored_snapshot_pending():
             self._restored_snapshot_saved_at = None
             self._restored_snapshot_deadline = None
         self._refresh_health_label()
-        if reconcile_applicants or reconcile_roster:
+        if reconcile_applicants or reconcile_roster or reveal_party:
             self._schedule_overlay_refresh(update_title=False, maybe_show=True)
         self._update_foreground_polling()
         self._update_quota_polling()
@@ -6940,6 +7002,12 @@ class OverlayWindow(QMainWindow):
                 self.hide()
             self._update_foreground_polling()
             return
+        if self._party_join_pending:
+            if self._state.count() or self._active_tab != "party":
+                self._party_join_pending = False
+            elif not self._launcher.is_dragging() and self._foreground_state() == "game":
+                self.restore_from_launcher()
+                return
         if self._is_overlay_effectively_hidden():
             self._launcher.show_at(self._default_launcher_position())
             self._update_foreground_polling()

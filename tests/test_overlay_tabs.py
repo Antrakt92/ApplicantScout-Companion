@@ -2402,6 +2402,66 @@ def test_initial_tab_stays_applicants_for_solo_single_roster_row(
     assert win._id_by_row == []
 
 
+@pytest.mark.parametrize("open_while_solo", [False, True])
+def test_join_reveals_party_with_rows_before_enrichment(qtbot, tmp_path, open_while_solo):
+    state = AppState()
+    win = _window(tmp_path, qtbot, state)
+    win._foreground_state = lambda: "game"
+    win._game_foreground = True
+    if open_while_solo:
+        win.restore_from_launcher()
+        assert win._active_tab == "applicants"
+
+    started = []
+
+    def launch(member):
+        assert win.isVisible()
+        assert win._active_tab == "party"
+        assert win._table.rowCount() == 2
+        assert win._table.item(0, COL_MPLUS).text() == "…"
+        started.append(member.applicant_id)
+        member.fetch_status = "loading"
+
+    win._launch_fetch = launch
+    state.party_members["host-realm"] = _member("host-realm", "Host-Realm")
+    state.party_members["friend-realm"] = _member("friend-realm", "Friend-Realm")
+    win.on_roster_changed()
+    win.on_roster_changed()
+
+    qtbot.waitUntil(lambda: len(started) == 2)
+    assert set(started) == set(state.party_members)
+    win.collapse_to_launcher()
+    win.on_roster_changed()
+    win._flush_overlay_refresh()
+    assert not win.isVisible()
+    del state.party_members["friend-realm"]
+    win.on_roster_changed()
+    state.party_members["friend-realm"] = _member("friend-realm", "Friend-Realm")
+    win.on_roster_changed()
+    qtbot.waitUntil(lambda: len(started) == 3)
+
+
+def test_offscreen_party_join_waits_for_wow_and_preserves_manual_tab(qtbot, tmp_path):
+    state = AppState()
+    win = _window(tmp_path, qtbot, state)
+    win._foreground_state = lambda: "other"
+    win._game_foreground = False
+    state.party_members["host-realm"] = _member("host-realm", "Host-Realm")
+    state.party_members["friend-realm"] = _member("friend-realm", "Friend-Realm")
+    win.on_roster_changed()
+    win._flush_overlay_refresh()
+    assert not win.isVisible()
+
+    win._foreground_state = lambda: "game"
+    win._sync_game_foreground_visibility()
+    assert win.isVisible()
+    assert win._active_tab == "party"
+    win._on_source_tab_changed("applicants")
+    win.on_roster_changed()
+    win._flush_overlay_refresh()
+    assert win._active_tab == "applicants"
+
+
 def test_initial_tab_stays_applicants_when_empty(qtbot, tmp_path):
     state = AppState()
     win = _window(tmp_path, qtbot, state)
