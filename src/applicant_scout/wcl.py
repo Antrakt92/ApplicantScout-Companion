@@ -10,7 +10,7 @@ import os
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, asdict, field, replace
 from datetime import timezone
 from email.utils import parsedate_to_datetime
@@ -531,20 +531,23 @@ class WCLAuth:
                 raise _TokenCachePublicationRetired
             yield
 
-    def get_token(self) -> str:
-        """Returns valid access token, refreshing if within 60s of expiry."""
-        # Fast path: cached & valid → no lock contention.
+    def _usable_cached_token(self) -> str | None:
         token = self._token
         if token and token.expires_at - 60 > time.time():
             return token.access_token
+        return None
+
+    def get_token(self) -> str:
+        """Returns valid access token, refreshing if within 60s of expiry."""
+        token = self._usable_cached_token()
+        if token is not None:
+            return token
         with self._refresh_lock:
             self._load_token_if_needed()
             # Double-check inside the lock: a parallel caller may have just
             # refreshed; if so we serve the new token without firing again.
-            token = self._token
-            if token and token.expires_at - 60 > time.time():
-                return token.access_token
-            return self._refresh()
+            token = self._usable_cached_token()
+            return token if token is not None else self._refresh()
 
     def probe_online(self) -> None:
         """Verify credentials online while preserving a usable token on failure."""
@@ -1088,16 +1091,31 @@ class WCLClient:
     def run_auth_validation(self, validation: _WCLAuthValidation) -> None:
         """Run a fresh OAuth probe and ignore stale/reconfigured completion."""
         with self._quota_lock:
-            if (
-                self._closed
-                or validation.auth_generation != self._auth_generation
-                or validation.status_revision != self._connection_status_revision
-            ):
+            if not self._auth_validation_is_current_locked(validation):
                 return
+            token_lock = self._auth_token_lock
+        # Rank requests use the same generation's token gate. Publish the
+        # probe's retry state before a waiting rank request can refresh OAuth.
+        with token_lock:
+            with self._quota_lock:
+                if not self._auth_validation_is_current_locked(validation):
+                    return
+            retry_block = self._active_wcl_retry_block(monotonic())
+            if retry_block is not None:
+                self._set_connection_status_if_current(
+                    validation,
+                    WCLConnectionStatus(state="error", error_kind=retry_block[0]),
+                )
+                return
+            self._probe_online_and_record_validation(validation)
+
+    def _probe_online_and_record_validation(self, validation: _WCLAuthValidation) -> None:
+        retry_seconds = None
         try:
             validation.auth.probe_online()
         except WCLAuthError as exc:
             error_kind = exc.error_kind
+            retry_seconds = exc.retry_seconds
             _log.warning(
                 "WCL OAuth validation failed: kind=%s type=%s",
                 error_kind or "unknown",
@@ -1124,32 +1142,36 @@ class WCLClient:
             _log.info("WCL OAuth validation: OK")
             status = WCLConnectionStatus(state="oauth_ready")
         self._set_connection_status_if_current(
-            validation.auth_generation,
-            validation.status_revision,
+            validation,
             status,
+            update_retry=True,
+            retry_seconds=retry_seconds,
         )
 
     def cancel_auth_validation(self, validation: _WCLAuthValidation) -> None:
         """Clear a current validation whose background worker could not start."""
-        self._set_connection_status_if_current(
-            validation.auth_generation,
-            validation.status_revision,
-            WCLConnectionStatus(),
+        self._set_connection_status_if_current(validation, WCLConnectionStatus())
+
+    def _auth_validation_is_current_locked(self, validation: _WCLAuthValidation) -> bool:
+        return (
+            not self._closed
+            and validation.auth_generation == self._auth_generation
+            and validation.status_revision == self._connection_status_revision
         )
 
     def _set_connection_status_if_current(
         self,
-        auth_generation: int,
-        status_revision: int,
+        validation: _WCLAuthValidation,
         status: WCLConnectionStatus,
+        *,
+        update_retry: bool = False,
+        retry_seconds: float | None = None,
     ) -> None:
         with self._quota_lock:
-            if (
-                self._closed
-                or auth_generation != self._auth_generation
-                or status_revision != self._connection_status_revision
-            ):
+            if not self._auth_validation_is_current_locked(validation):
                 return
+            if update_retry and status.error_kind:
+                self._set_retry_block_locked(status.error_kind, retry_seconds=retry_seconds)
             self._connection_status_revision += 1
             self._connection_status = status
 
@@ -1241,14 +1263,17 @@ class WCLClient:
         with self._quota_lock:
             if auth_generation != self._auth_generation:
                 return
-            now = monotonic()
-            if error_kind == WCL_ERROR_RATE_LIMITED:
-                delay = WCL_RATE_LIMIT_RETRY_SECONDS if retry_seconds is None else retry_seconds
-                self._rate_limited_until = max(self._rate_limited_until, now + delay)
-            elif error_kind == WCL_ERROR_SERVER:
-                self._server_retry_until = now + WCL_SERVER_RETRY_SECONDS
-            elif error_kind == WCL_ERROR_NETWORK:
-                self._network_retry_until = now + WCL_NETWORK_RETRY_SECONDS
+            self._set_retry_block_locked(error_kind, retry_seconds=retry_seconds)
+
+    def _set_retry_block_locked(self, error_kind: str, *, retry_seconds: float | None) -> None:
+        now = monotonic()
+        if error_kind == WCL_ERROR_RATE_LIMITED:
+            delay = WCL_RATE_LIMIT_RETRY_SECONDS if retry_seconds is None else retry_seconds
+            self._rate_limited_until = max(self._rate_limited_until, now + delay)
+        elif error_kind == WCL_ERROR_SERVER:
+            self._server_retry_until = now + WCL_SERVER_RETRY_SECONDS
+        elif error_kind == WCL_ERROR_NETWORK:
+            self._network_retry_until = now + WCL_NETWORK_RETRY_SECONDS
 
     def _require_current_auth(self, auth_generation: int) -> threading.Lock:
         with self._quota_lock:
@@ -1267,9 +1292,10 @@ class WCLClient:
         for attempt in range(2):
             _require_active_operation(expected_operation)
             token_lock = self._require_current_auth(auth_generation)
+            cached = auth._usable_cached_token() if isinstance(auth, WCLAuth) else None
             # Publish OAuth retry state before the next waiter starts a refresh.
-            # Reconfiguration gives the new credentials their own lock.
-            with token_lock:
+            # A usable token needs no refresh and can bypass a running probe.
+            with token_lock if cached is None else nullcontext():
                 _require_active_operation(expected_operation)
                 self._require_current_auth(auth_generation)
                 now = monotonic()
@@ -1281,7 +1307,7 @@ class WCLClient:
                         error_kind=error_kind,
                     )
                 try:
-                    token = auth.get_token()
+                    token = cached if cached is not None else auth.get_token()
                 except WCLAuthError as exc:
                     self._set_retry_block_if_current(
                         auth_generation, exc.error_kind, retry_seconds=exc.retry_seconds

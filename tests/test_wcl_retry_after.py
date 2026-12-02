@@ -158,6 +158,136 @@ def test_parallel_oauth_waiter_respects_retry_after(monkeypatch, tmp_path):
         client.close()
 
 
+def test_startup_oauth_probe_shares_retry_after_with_waiting_fetch(monkeypatch, tmp_path):
+    monkeypatch.setattr(wcl, "monotonic", lambda: 10.0)
+    auth = wcl.WCLAuth("client", "secret", tmp_path)
+    client = wcl.WCLClient(auth)
+    validation = client.begin_auth_validation()
+    assert validation is not None
+    probe_entered, fetch_entered, release_probe = Event(), Event(), Event()
+    requested = []
+    caller = local()
+    http_client = httpx.Client
+    original_retry_block = client._active_wcl_retry_block
+
+    def respond(request):
+        requested.append(request.url)
+        assert str(request.url) == wcl.WCL_OAUTH_URL
+        if len(requested) == 1:
+            probe_entered.set()
+            assert release_probe.wait(timeout=5)
+        return httpx.Response(429, headers={"Retry-After": "900"}, json={})
+
+    transport = httpx.MockTransport(respond)
+    client._http.close()
+    client._http = http_client(transport=transport)
+    monkeypatch.setattr(wcl.httpx, "Client", lambda **kwargs: http_client(transport=transport, **kwargs))
+
+    def notify_fetch_entry(now):
+        block = original_retry_block(now)
+        if getattr(caller, "active", False):
+            fetch_entered.set()
+        return block
+
+    monkeypatch.setattr(client, "_active_wcl_retry_block", notify_fetch_entry)
+
+    def fetch():
+        caller.active = True
+        try:
+            return client.fetch_character_ranks("Scout", "ravencrest", spec_id=71).error_kind
+        except (wcl.WCLAuthError, wcl.WCLApiError) as error:
+            return error.error_kind
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            probe = pool.submit(client.run_auth_validation, validation)
+            try:
+                assert probe_entered.wait(timeout=5)
+                waiter = pool.submit(fetch)
+                assert fetch_entered.wait(timeout=5)
+            finally:
+                release_probe.set()
+            probe.result(timeout=5)
+            assert waiter.result(timeout=5) == wcl.WCL_ERROR_RATE_LIMITED
+        assert len(requested) == 1
+        assert client.connection_status.error_kind == wcl.WCL_ERROR_RATE_LIMITED
+        assert client.retry_block_remaining_seconds() == 900.0
+        next_validation = client.begin_auth_validation()
+        assert next_validation is not None
+        client.run_auth_validation(next_validation)
+        assert len(requested) == 1
+        assert client.connection_status.error_kind == wcl.WCL_ERROR_RATE_LIMITED
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("retire", ["reconfigure", "revision", "close"])
+def test_retired_startup_oauth_probe_cannot_set_retry_block(monkeypatch, tmp_path, retire):
+    auth = wcl.WCLAuth("client", "secret", tmp_path)
+    client = wcl.WCLClient(auth)
+
+    def probe():
+        if retire == "reconfigure":
+            client.reconfigure_auth(_FakeAuth(), validated=True)
+        elif retire == "close":
+            client.close()
+        else:
+            client.mark_active_auth_validated()
+        raise wcl.WCLAuthError(
+            "OAuth failed (HTTP 429)",
+            error_kind=wcl.WCL_ERROR_RATE_LIMITED,
+            retry_seconds=900.0,
+        )
+
+    monkeypatch.setattr(auth, "probe_online", probe)
+    try:
+        validation = client.begin_auth_validation()
+        assert validation is not None
+        client.run_auth_validation(validation)
+        expected_status = "unknown" if retire == "close" else "oauth_ready"
+        assert client.connection_status.state == expected_status
+        assert client.retry_block_remaining_seconds() == 0.0
+    finally:
+        client.close()
+
+
+def test_cached_token_allows_fetch_during_startup_oauth_probe(monkeypatch, tmp_path):
+    auth = wcl.WCLAuth("client", "secret", tmp_path)
+    auth._token = wcl._Token("cached-token", wcl.time.time() + 3600, auth._client_fingerprint)
+    client = wcl.WCLClient(auth)
+    entered, release = Event(), Event()
+
+    def request_token():
+        entered.set()
+        assert release.wait(timeout=5)
+        return wcl._Token("fresh-token", wcl.time.time() + 3600, auth._client_fingerprint)
+
+    monkeypatch.setattr(auth, "_request_token", request_token)
+
+    def graphql(request):
+        assert str(request.url) == wcl.WCL_API_URL
+        assert request.headers["Authorization"] == "Bearer cached-token"
+        return httpx.Response(200, json=_wcl_payload(_character_with_empty_mplus()))
+
+    client._http.close()
+    client._http = httpx.Client(transport=httpx.MockTransport(graphql))
+    try:
+        validation = client.begin_auth_validation()
+        assert validation is not None
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            probe = pool.submit(client.run_auth_validation, validation)
+            try:
+                assert entered.wait(timeout=5)
+                waiter = pool.submit(client.fetch_character_ranks, "Scout", "ravencrest", 71)
+                assert waiter.result(timeout=2).error == ""
+                assert not probe.done()
+            finally:
+                release.set()
+            probe.result(timeout=5)
+    finally:
+        client.close()
+
+
 def test_retired_oauth_does_not_block_fetch_using_new_credentials(monkeypatch):
     client, http = _client_for_payload(_wcl_payload(_character_with_empty_mplus()))
     entered, release = Event(), Event()
