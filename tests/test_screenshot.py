@@ -20,6 +20,8 @@ from types import SimpleNamespace
 
 import pytest
 from PIL import Image, ImageDraw
+from PySide6.QtCore import Qt
+from watchdog import events as watchdog_events
 
 import applicant_scout.screenshot as screenshot_mod
 from applicant_scout.screenshot import (
@@ -2564,7 +2566,7 @@ def test_watched_screenshot_predicate_unifies_live_and_backlog(tmp_path: Path):
     assert not _is_watched_screenshot_path(Path("WoWScrnShot_0001.png"))
 
     seen: list[Path] = []
-    handler = _Handler(seen.append)
+    handler = _Handler(seen.append, lambda: None)
     foreign = tmp_path / "Manual_0001.jpg"
     foreign.write_bytes(b"x")
     assert not handler._should_process(foreign)
@@ -2604,7 +2606,7 @@ def test_iter_screenshot_candidates_filters_prefix_and_suffix(tmp_path: Path):
 
 def test_handler_should_process_uses_supported_suffix_policy(tmp_path: Path):
     seen: list[Path] = []
-    handler = _Handler(seen.append)
+    handler = _Handler(seen.append, lambda: None)
 
     unsupported = tmp_path / "WoWScrnShot_0001.png"
     unsupported.write_bytes(b"x")
@@ -3675,6 +3677,65 @@ def test_watcher_supervisor_restarts_failed_observer_and_rescans_backlog(
 
     watcher.stop()
     assert watcher.ensure_running() is False
+
+
+def test_watcher_rescans_recent_screenshots_when_watchdog_reports_events_lost(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    handlers: list[_Handler] = []
+    observer = SimpleNamespace(
+        schedule=lambda handler, *_args, **_kwargs: handlers.append(handler),
+        start=lambda: None,
+        is_alive=lambda: True,
+        stop=lambda: None,
+        join=lambda **_kwargs: None,
+    )
+    monkeypatch.setattr(screenshot_mod, "Observer", lambda **_kwargs: observer)
+    monkeypatch.setattr(
+        screenshot_mod, "_decode_qr_symbols", lambda _img: [_load_lua_golden_payload()]
+    )
+    watcher = ScreenshotWatcher(tmp_path)
+    snapshots: list[Snapshot] = []
+    watcher.snapshotReceived.connect(snapshots.append, Qt.ConnectionType.DirectConnection)
+
+    try:
+        with watcher._observer_lock:
+            watcher.start()
+            startup_scan = watcher._backlog_thread
+        assert startup_scan is not None
+        startup_scan.join(timeout=3)
+        assert not startup_scan.is_alive()
+
+        path = tmp_path / "WoWScrnShot_0001.jpg"
+        _write_blank_image(path)
+        assert snapshots == []
+        assert path.exists()
+
+        # Watchdog 6 lacks EventsLostEvent, but uses the same event dispatch.
+        event_class = getattr(watchdog_events, "EventsLostEvent", None)
+        if event_class is None:
+            lost = watchdog_events.DirModifiedEvent(str(tmp_path))
+            lost.event_type = "events_lost"
+        else:
+            lost = event_class(str(tmp_path), is_directory=True)
+        with watcher._observer_lock:
+            handlers[0].dispatch(lost)
+            recovery_scan = watcher._backlog_thread
+        assert recovery_scan is not None
+        recovery_scan.join(timeout=3)
+        assert not recovery_scan.is_alive()
+        assert watcher._observer is observer
+        assert len(snapshots) == 1
+        assert snapshots[0].source is not None
+        assert snapshots[0].source.file_id == str(path)
+        assert not path.exists()
+
+        watcher.request_stop()
+        handlers[0].dispatch(lost)
+        assert watcher._backlog_thread is None
+    finally:
+        watcher.stop()
 
 
 def test_watcher_restart_allows_inflight_dispatch_to_finish(

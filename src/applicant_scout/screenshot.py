@@ -2278,9 +2278,10 @@ class _Handler(FileSystemEventHandler):
     Without on_modified+on_moved, subsequent screenshots in the same second OR
     via tmp-rename pattern silently disappear from the pipeline."""
 
-    def __init__(self, callback):
+    def __init__(self, callback: Callable[[Path], None], events_lost: Callable[[], None]):
         super().__init__()
         self._callback = callback
+        self._events_lost = events_lost
 
     def _should_process(self, path: Path) -> bool:
         if not _is_watched_screenshot_path(path):
@@ -2311,6 +2312,10 @@ class _Handler(FileSystemEventHandler):
         # For move/rename, the destination is the final filename we care about.
         dest = getattr(event, "dest_path", None) or event.src_path
         self._handle_path_event(event, dest)
+
+    def on_events_lost(self, _event) -> None:
+        # Watchdog 7 reports the loss while the observer remains healthy.
+        self._events_lost()
 
 
 @dataclass(frozen=True)
@@ -2822,7 +2827,7 @@ class ScreenshotWatcher(QObject):
         # Transfer even a partially started observer to the caller's rollback.
         self._observer = observer
         observer.schedule(
-            _Handler(self._on_new_file),
+            _Handler(self._on_new_file, self._on_observer_events_lost),
             str(self._dir),
             recursive=False,
         )
@@ -2849,6 +2854,11 @@ class ScreenshotWatcher(QObject):
             self._backlog_thread = None
             self._backlog_rescan_requested = False
             raise
+
+    def _on_observer_events_lost(self) -> None:
+        with self._observer_lock:
+            if not self._stopped.is_set() and self._observer is not None:
+                self._request_backlog_scan_locked()
 
     def _request_backlog_rescan_after_deferred_resolution(self) -> None:
         with self._observer_lock:
