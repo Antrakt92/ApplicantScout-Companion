@@ -1,11 +1,18 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from email.utils import format_datetime
+from threading import Barrier, Event, local
 
 import httpx
 import pytest
 
 from applicant_scout import wcl
-from test_wcl import _FakeAuth
+from test_wcl import (
+    _FakeAuth,
+    _character_with_empty_mplus,
+    _client_for_payload,
+    _wcl_payload,
+)
 
 
 @pytest.mark.parametrize("header, expected", [
@@ -101,5 +108,87 @@ def test_oauth_rate_limit_sets_cooldown_from_retry_after(monkeypatch, tmp_path):
             == wcl.WCL_ERROR_RATE_LIMITED
         )
         assert len(called) == 1
+    finally:
+        client.close()
+
+
+def test_parallel_oauth_waiter_respects_retry_after(monkeypatch, tmp_path):
+    monkeypatch.setattr(wcl, "monotonic", lambda: 10.0)
+    client = wcl.WCLClient(wcl.WCLAuth("client", "secret", tmp_path))
+    initial_checks = Barrier(2)
+    caller = local()
+    active_retry_block = client._active_wcl_retry_block
+
+    def synchronize_entry(now):
+        block = active_retry_block(now)
+        if not getattr(caller, "checked", False):
+            caller.checked = True
+            initial_checks.wait(timeout=5)
+        return block
+
+    monkeypatch.setattr(client, "_active_wcl_retry_block", synchronize_entry)
+    http_client = httpx.Client
+    requested = []
+
+    def respond(request):
+        requested.append(request.url)
+        assert str(request.url) == wcl.WCL_OAUTH_URL
+        return httpx.Response(429, headers={"Retry-After": "900"}, json={})
+
+    transport = httpx.MockTransport(respond)
+    client._http.close()
+    client._http = http_client(transport=transport)
+    monkeypatch.setattr(wcl.httpx, "Client", lambda **kwargs: http_client(transport=transport, **kwargs))
+
+    def fetch():
+        try:
+            return client.fetch_character_ranks("Scout", "ravencrest", spec_id=71).error_kind
+        except (wcl.WCLAuthError, wcl.WCLApiError) as error:
+            return error.error_kind
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = [pool.submit(fetch) for _ in range(2)]
+            assert [outcome.result(timeout=5) for outcome in outcomes] == [
+                wcl.WCL_ERROR_RATE_LIMITED, wcl.WCL_ERROR_RATE_LIMITED,
+            ]
+        assert len(requested) == 1
+        assert client.retry_block_remaining_seconds() == 900.0
+    finally:
+        client.close()
+
+
+def test_retired_oauth_does_not_block_fetch_using_new_credentials(monkeypatch):
+    client, http = _client_for_payload(_wcl_payload(_character_with_empty_mplus()))
+    entered, release = Event(), Event()
+
+    def old_oauth():
+        entered.set()
+        assert release.wait(timeout=5)
+        raise wcl.WCLAuthError(
+            "OAuth failed (HTTP 429)",
+            error_kind=wcl.WCL_ERROR_RATE_LIMITED,
+            retry_seconds=900.0,
+        )
+
+    monkeypatch.setattr(client._auth, "get_token", old_oauth)
+
+    def fetch():
+        return client.fetch_character_ranks("Scout", "ravencrest", spec_id=71)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            old_request = pool.submit(fetch)
+            try:
+                assert entered.wait(timeout=5)
+                client.reconfigure_auth(_FakeAuth())
+                fresh_request = pool.submit(fetch)
+                assert fresh_request.result(timeout=3).error == ""
+                assert len(http.calls) == 1
+            finally:
+                release.set()
+            with pytest.raises(wcl.WCLAuthError, match="HTTP 429"):
+                old_request.result(timeout=5)
+        assert client.retry_block_remaining_seconds() == 0.0
     finally:
         client.close()

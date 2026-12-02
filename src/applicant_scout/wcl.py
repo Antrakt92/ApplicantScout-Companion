@@ -1023,6 +1023,7 @@ class WCLClient:
         self.last_quota: Optional[RateLimitInfo] = None
         self._quota_snapshot: Optional[_QuotaSnapshot] = None
         self._auth_generation: int = 0
+        self._auth_token_lock = threading.Lock()
         self._connection_status = WCLConnectionStatus()
         self._connection_status_revision = 0
         self._closed = False
@@ -1145,6 +1146,7 @@ class WCLClient:
         with self._quota_lock:
             self._auth = auth
             self._auth_generation += 1
+            self._auth_token_lock = threading.Lock()
             self._connection_status_revision += 1
             self._rate_limited_until = 0.0
             self._server_retry_until = 0.0
@@ -1218,10 +1220,11 @@ class WCLClient:
             elif error_kind == WCL_ERROR_NETWORK:
                 self._network_retry_until = now + WCL_NETWORK_RETRY_SECONDS
 
-    def _require_current_auth(self, auth_generation: int) -> None:
+    def _require_current_auth(self, auth_generation: int) -> threading.Lock:
         with self._quota_lock:
             if self._closed or auth_generation != self._auth_generation:
                 raise WCLApiError("Request cancelled because the WCL connection changed.")
+            return self._auth_token_lock
 
     def _post_graphql_with_auth_retry(
         self,
@@ -1233,17 +1236,30 @@ class WCLClient:
     ) -> httpx.Response:
         for attempt in range(2):
             _require_active_operation(expected_operation)
-            self._require_current_auth(auth_generation)
-            try:
-                token = auth.get_token()
-            except WCLAuthError as exc:
-                self._set_retry_block_if_current(
-                    auth_generation, exc.error_kind, retry_seconds=exc.retry_seconds
-                )
-                raise
-            except (httpx.TimeoutException, httpx.RequestError):
-                self._set_network_retry_if_current(auth_generation)
-                raise
+            token_lock = self._require_current_auth(auth_generation)
+            # Publish OAuth retry state before the next waiter starts a refresh.
+            # Reconfiguration gives the new credentials their own lock.
+            with token_lock:
+                _require_active_operation(expected_operation)
+                self._require_current_auth(auth_generation)
+                now = monotonic()
+                retry_block = self._active_wcl_retry_block(now)
+                if retry_block is not None:
+                    error_kind, error_prefix, retry_until = retry_block
+                    raise WCLApiError(
+                        f"{error_prefix}; retrying in {int(retry_until - now)}s",
+                        error_kind=error_kind,
+                    )
+                try:
+                    token = auth.get_token()
+                except WCLAuthError as exc:
+                    self._set_retry_block_if_current(
+                        auth_generation, exc.error_kind, retry_seconds=exc.retry_seconds
+                    )
+                    raise
+                except (httpx.TimeoutException, httpx.RequestError):
+                    self._set_network_retry_if_current(auth_generation)
+                    raise
             # OAuth can block while Settings replaces credentials or shutdown
             # retires the client. Do not start another request for that work.
             _require_active_operation(expected_operation)
