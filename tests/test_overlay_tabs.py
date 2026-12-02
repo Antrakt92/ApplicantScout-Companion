@@ -1024,6 +1024,31 @@ def test_cleared_snapshot_preserves_visible_party_roster(qtbot, tmp_path):
     assert win._table.rowCount() == 1
 
 
+def test_cleared_listing_preserves_the_active_party_pin(qtbot, tmp_path):
+    state = AppState()
+    state.listing = _listing()
+    state.party_members["host-realm"] = _member("host-realm", "Host-Realm", "TANK")
+    friend = _member("friend-realm", "Friend-Realm", "HEALER")
+    state.party_members[friend.applicant_id] = friend
+    win = _window(tmp_path, qtbot, state)
+    win._on_source_tab_changed("party")
+    win._pin_applicant_id(friend.applicant_id)
+
+    state.listing = None
+    state.clear_all()
+    win.on_cleared()
+    win._flush_overlay_refresh()
+
+    assert win._id_by_row[0] == "host-realm"
+    assert win._pinned_id == friend.applicant_id
+    assert win._panel._current_applicant is friend
+
+    win._on_source_tab_changed("applicants")
+    win._on_source_tab_changed("party")
+    assert win._pinned_id == friend.applicant_id
+    assert win._panel._current_applicant is friend
+
+
 def test_cleared_raid_listing_preserves_party_raid_difficulty(qtbot, tmp_path):
     state = AppState()
     state.listing = _listing(

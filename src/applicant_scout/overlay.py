@@ -5698,13 +5698,13 @@ class OverlayWindow(QMainWindow):
         self._row_render_key_by_id.clear()
         self._package_fit_cache_by_raw.clear()
         self._metric_column_widths_dirty = True
-        self._hover_id = None
-        self._pinned_id = None
         self._hover_by_tab["applicants"] = None
         self._pinned_by_tab["applicants"] = None
         self._keyboard_by_tab["applicants"] = None
         self._pending_removed_applicant_ids.clear()
         if self._active_tab == "applicants":
+            self._hover_id = None
+            self._pinned_id = None
             self._keyboard_id = None
             self._keyboard_preview_active = False
         self._sync_delegate_and_panel()
