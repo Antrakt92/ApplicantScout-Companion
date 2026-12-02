@@ -2331,6 +2331,12 @@ class _RetainedFragmentFile:
 
 
 @dataclass(frozen=True)
+class _SnapshotPublication:
+    snapshot: Snapshot
+    files: tuple[_RetainedFragmentFile, ...]
+
+
+@dataclass(frozen=True)
 class _FragmentTimeoutNotification:
     token: int
     path: Path
@@ -2722,8 +2728,11 @@ class ScreenshotWatcher(QObject):
         self._manual_index = _manual_index_for(screenshots_dir, cache_dir)
         self._fragment_assembler = _SnapshotFragmentAssembler()
         self._snapshot_publication_lock = threading.Lock()
-        self._snapshot_publications: deque[Snapshot | _FragmentTimeoutNotification] = deque()
+        self._snapshot_publications: deque[_SnapshotPublication | _FragmentTimeoutNotification] = deque()
+        self._pending_publication_files: set[_ScreenshotWorkKey] = set()
         self._snapshot_publication_active = False
+        self._snapshot_handoff_is_current: Callable[[], bool] | None = None
+        self._snapshot_awaiting_handoff: Snapshot | None = None
         self._fragment_clock = fragment_clock or time.monotonic
         self._fragment_timer_factory = fragment_timer_factory or threading.Timer
         self._fragment_expiry_lock = threading.Lock()
@@ -3144,9 +3153,14 @@ class ScreenshotWatcher(QObject):
                 self._drain_snapshot_publications()
 
     def _queue_snapshot_publication_locked(
-        self, snap: Snapshot | _FragmentTimeoutNotification,
+        self, publication: _SnapshotPublication | _FragmentTimeoutNotification,
     ) -> bool:
-        self._snapshot_publications.append(snap)
+        self._snapshot_publications.append(publication)
+        if isinstance(publication, _SnapshotPublication):
+            self._pending_publication_files.update(
+                self._publication_file_key(item.path, item.source)
+                for item in publication.files if item.source is not None
+            )
         if self._snapshot_publication_active:
             return False
         self._snapshot_publication_active = True
@@ -3155,37 +3169,60 @@ class ScreenshotWatcher(QObject):
     def _drain_snapshot_publications(self) -> bool:
         # WHY: acceptance orders frames, but signal callbacks can block or
         # re-enter the watcher. One publisher drains that order outside locks.
-        while True:
-            with self._snapshot_publication_lock:
-                if self._stopped.is_set():
-                    self._snapshot_publications.clear()
-                    self._snapshot_publication_active = False
+        delivered_files: list[_RetainedFragmentFile] = []
+        try:
+            while True:
+                with self._snapshot_publication_lock:
+                    if self._stopped.is_set():
+                        self._snapshot_publications.clear()
+                        self._pending_publication_files.clear()
+                        self._snapshot_publication_active = False
+                        return False
+                    if not self._snapshot_publications:
+                        self._snapshot_publication_active = False
+                        return True
+                    item = self._snapshot_publications.popleft()
+                    if isinstance(item, _FragmentTimeoutNotification):
+                        with self._fragment_expiry_lock:
+                            if item.token != self._fragment_expiry_token:
+                                continue
+                try:
+                    if isinstance(item, _FragmentTimeoutNotification):
+                        alive = self._emit_decode_failed(item.path, item.reason, item.source)
+                    else:
+                        alive = self._emit_snapshot(item.snapshot)
+                        if alive:
+                            delivered_files.extend(item.files)
+                except Exception:
+                    with self._snapshot_publication_lock:
+                        if isinstance(item, _SnapshotPublication):
+                            self._snapshot_publications.appendleft(item)
+                        self._snapshot_publication_active = False
+                    raise
+                if not alive:
+                    with self._snapshot_publication_lock:
+                        self._snapshot_publications.clear()
+                        self._pending_publication_files.clear()
+                        self._snapshot_publication_active = False
                     return False
-                if not self._snapshot_publications:
-                    self._snapshot_publication_active = False
-                    return True
-                snap = self._snapshot_publications.popleft()
-                if isinstance(snap, _FragmentTimeoutNotification):
-                    with self._fragment_expiry_lock:
-                        if snap.token != self._fragment_expiry_token:
-                            continue
-            try:
-                if isinstance(snap, _FragmentTimeoutNotification):
-                    alive = self._emit_decode_failed(snap.path, snap.reason, snap.source)
-                else:
-                    alive = self._emit_snapshot(snap)
-            except Exception:
+        finally:
+            if delivered_files:
                 with self._snapshot_publication_lock:
-                    self._snapshot_publication_active = False
-                raise
-            if not alive:
-                with self._snapshot_publication_lock:
-                    self._snapshot_publications.clear()
-                    self._snapshot_publication_active = False
-                return False
+                    self._pending_publication_files.difference_update(
+                        self._publication_file_key(item.path, item.source)
+                        for item in delivered_files if item.source is not None
+                    )
+                # Disk I/O must not hold up the next publication. Retain all
+                # undelivered files if stop cancels the queued frames.
+                self._delete_retired_fragment_files(tuple(delivered_files))
+
+    @staticmethod
+    def _publication_file_key(path: Path, source: SnapshotSource) -> _ScreenshotWorkKey:
+        return _ScreenshotWorkKey(_normalized_work_path(path), source.mtime_ns, source.size, source.file_identity)
 
     def _accept_snapshot_for_publication(
         self, snap: Snapshot, *, publish: bool = True,
+        owned_file: _RetainedFragmentFile | None = None,
     ) -> tuple[_FragmentAssemblyOutcome, bool]:
         with self._snapshot_publication_lock:
             outcome = self._fragment_assembler.accept_snapshot(
@@ -3193,10 +3230,13 @@ class ScreenshotWatcher(QObject):
             )
             if outcome.accepted:
                 self._cancel_fragment_expiry()
-            drain = bool(
-                outcome.accepted and publish
-                and self._queue_snapshot_publication_locked(snap)
-            )
+            drain = False
+            if outcome.accepted and publish:
+                files = outcome.retired_files
+                if owned_file is not None:
+                    files += (owned_file,)
+                drain = self._queue_snapshot_publication_locked(_SnapshotPublication(snap, files))
+                outcome = replace(outcome, retired_files=())
         alive = self._drain_snapshot_publications() if drain else not self._stopped.is_set()
         return outcome, alive
 
@@ -3218,15 +3258,35 @@ class ScreenshotWatcher(QObject):
                 apply_cutoff_ns is None
                 or (snap.source is not None and snap.source.mtime_ns >= apply_cutoff_ns)
             ):
-                drain = self._queue_snapshot_publication_locked(snap)
+                drain = self._queue_snapshot_publication_locked(
+                    _SnapshotPublication(snap, outcome.retired_files),
+                )
+                outcome = replace(outcome, retired_files=())
         alive = self._drain_snapshot_publications() if drain else not self._stopped.is_set()
         return outcome, alive
+
+    def require_snapshot_handoff(self, is_current: Callable[[], bool]) -> Callable[[object], None]:
+        """Require the production queue receiver to acknowledge this emission."""
+        self._snapshot_handoff_is_current = is_current
+        return self._acknowledge_snapshot_handoff
+
+    def _acknowledge_snapshot_handoff(self, snap: object) -> None:
+        if self._snapshot_awaiting_handoff is snap:
+            self._snapshot_awaiting_handoff = None
 
     def _emit_snapshot(self, snap: Snapshot) -> bool:
         if self._stopped.is_set():
             return False
-        self.snapshotReceived.emit(snap)
-        return not self._stopped.is_set()
+        # Only the single publication owner enters here. Direct Qt slots can
+        # acknowledge the exact object before emit returns; stand-alone
+        # watcher users can continue observing the original signal contract.
+        if self._snapshot_handoff_is_current is not None:
+            self._snapshot_awaiting_handoff = snap
+        try:
+            self.snapshotReceived.emit(snap)
+            return self._snapshot_awaiting_handoff is None and not self._stopped.is_set()
+        finally:
+            self._snapshot_awaiting_handoff = None
 
     def _emit_decode_failed(
         self,
@@ -3311,6 +3371,12 @@ class ScreenshotWatcher(QObject):
         """
         if self._stopped.is_set() or source is None:
             return False
+        is_current = self._snapshot_handoff_is_current
+        if is_current is not None and not is_current():
+            return False
+        with self._snapshot_publication_lock:
+            if self._publication_file_key(path, source) in self._pending_publication_files:
+                return False
         key = _normalized_work_path(path)
         with self._cleanup_lock:
             pending = self._cleanup_pending.get(key)
@@ -3789,6 +3855,7 @@ class ScreenshotWatcher(QObject):
                 snapshot_outcome, publication_alive = self._accept_snapshot_for_publication(
                     whole,
                     publish=is_fresh and not ctx.apply_closed,
+                    owned_file=_RetainedFragmentFile(path, source) if result.has_marker else None,
                 )
                 ctx.deleted += self._delete_retired_fragment_files(
                     snapshot_outcome.retired_files
@@ -3798,6 +3865,7 @@ class ScreenshotWatcher(QObject):
                     and is_fresh
                     and not ctx.apply_closed
                 ):
+                    delete_current_marker = False
                     if not publication_alive:
                         outcome.terminate = True
                         return outcome
@@ -4320,10 +4388,10 @@ class ScreenshotWatcher(QObject):
         if snap is not None:
             whole = self._snapshot_with_source(snap, source)
             outcome, publication_alive = self._accept_snapshot_for_publication(
-                whole,
+                whole, owned_file=_RetainedFragmentFile(path, source) if result.has_marker else None,
             )
             self._delete_retired_fragment_files(outcome.retired_files)
-            if outcome.accepted and not publication_alive:
+            if outcome.accepted or not publication_alive:
                 return
 
         if not result.has_marker:

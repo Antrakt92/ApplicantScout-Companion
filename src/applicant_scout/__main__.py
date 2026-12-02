@@ -3966,6 +3966,11 @@ def _connect_screenshot_watcher(
         scheduler=scheduler or _schedule_snapshot_apply,
     )
     handoff_lock = threading.RLock()
+    require_handoff = getattr(watcher, "require_snapshot_handoff", None)
+    acknowledge = (
+        require_handoff(lambda: signal_gate.is_current(generation))
+        if callable(require_handoff) else None
+    )
 
     def _snapshot_if_current(snap: object) -> None:
         # Direct signals can arrive from different decoder workers. Source
@@ -3975,9 +3980,12 @@ def _connect_screenshot_watcher(
                 return
             fragment = snap.fragment_identity if isinstance(snap, Snapshot) else None
             order = (generation, *fragment) if fragment is not None else None
-            if not source_gate.accept(snapshot_ordering_source(snap), fragment_order=order):
-                return
-            apply_queue.enqueue_snapshot(snap)
+            if source_gate.accept(snapshot_ordering_source(snap), fragment_order=order):
+                apply_queue.enqueue_snapshot(snap)
+            # A source-order rejection in the active watcher is obsolete work.
+            # A retired watcher no longer owns cleanup, even if its signal fired.
+            if callable(acknowledge) and signal_gate.is_current(generation):
+                acknowledge(snap)
 
     def _decode_failed_if_current(
         path: str,
@@ -4085,8 +4093,8 @@ def _replace_screenshot_watcher(
             live_snapshot_source_identity(screenshots_dir),
         )
         new_watcher.start()
-        signal_gate.commit(generation)
         prepared_scheduler.commit()
+        signal_gate.commit(generation)
     except Exception:
         prepared_scheduler.cancel()
         signal_gate.restore(previous_generation)
