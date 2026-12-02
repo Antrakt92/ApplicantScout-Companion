@@ -301,6 +301,46 @@ def test_early_expiry_rearms_then_reports_one_normal_timeout(tmp_path):
         watcher.stop()
 
 
+@pytest.mark.parametrize("arrival", ["stale_whole", "stale_fragment", "new_whole"])
+def test_late_expiry_still_reports_current_assembly_after_a_stale_arrival(tmp_path, arrival):
+    watcher, fragment, pending_path, clock, timers = _pending(tmp_path)
+    failures = []
+    snapshots = []
+    watcher.decodeFailed.connect(
+        lambda *_args: failures.append(_args), Qt.ConnectionType.DirectConnection,
+    )
+    watcher.snapshotReceived.connect(snapshots.append, Qt.ConnectionType.DirectConnection)
+    arrival_path = tmp_path / "WoWScrnShot_late.jpg"
+    arrival_path.write_bytes(b"transport fixture")
+    stamp = fragment.source.mtime_ns + (1 if arrival == "new_whole" else -1) * 1_000_000_000
+    os.utime(arrival_path, ns=(stamp, stamp))
+    source = watcher._source_from_stat(arrival_path, arrival_path.stat())
+    result = (
+        screenshot.DecodeResult(None, True, fragment=replace(fragment, stream_id=fragment.stream_id + 1))
+        if arrival == "stale_fragment" else
+        screenshot.DecodeResult(screenshot.Snapshot(None, None), True)
+    )
+
+    try:
+        clock.advance(screenshot.APS1_FRAGMENT_ASSEMBLY_TTL_SECONDS + 1)
+        watcher._dispatch_live_decode_result(
+            arrival_path, result, source, marker_failure_reason="fixture", allow_incomplete_retry=False,
+        )
+        timers.timers[0].fire()
+        timers.timers[0].fire()
+
+        if arrival == "new_whole":
+            assert len(snapshots) == 1 and not failures
+        else:
+            assert not snapshots and len(failures) == 1
+            assert failures[0][:2] == (str(pending_path), "v10 fragment assembly timed out")
+            assert failures[0][2].fragment_timeout
+        assert not pending_path.exists()
+        assert not arrival_path.exists()
+    finally:
+        watcher.stop()
+
+
 def test_expiry_without_owned_source_preserves_manual_screenshot(tmp_path):
     path = tmp_path / "WoWScrnShot_manual.jpg"
     path.write_bytes(b"manual screenshot")

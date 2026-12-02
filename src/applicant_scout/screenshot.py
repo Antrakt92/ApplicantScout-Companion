@@ -2460,17 +2460,14 @@ class _SnapshotFragmentAssembler:
     def accept_snapshot(
         self,
         snap: Snapshot,
-        *,
-        now: float | None = None,
     ) -> _FragmentAssemblyOutcome:
         """Apply a whole-frame barrier and reject snapshots behind chunk work."""
-        current_time = time.monotonic() if now is None else now
         source_key = snapshot_source_order_key(snap.source)
         with self._lock:
-            retired = list(self._expire_locked(current_time))
             if same_snapshot_source_generation(snap.source, self._frontier_source) or not self._is_newer_source(source_key, self._frontier_source_key):
-                return _FragmentAssemblyOutcome(retired_files=tuple(retired))
-            retired.extend(self._retire_pending_locked())
+                # Leave the current assembly and its timeout with the timer.
+                return _FragmentAssemblyOutcome()
+            retired = self._retire_pending_locked()
             if self._stream_id is not None and self._generation is not None:
                 self._barred_stream_id = self._stream_id
                 self._barred_generation = self._generation
@@ -2483,7 +2480,7 @@ class _SnapshotFragmentAssembler:
             self._frontier_source = snap.source
             return _FragmentAssemblyOutcome(
                 snapshot=snap,
-                retired_files=tuple(retired),
+                retired_files=retired,
                 accepted=True,
             )
 
@@ -2502,7 +2499,7 @@ class _SnapshotFragmentAssembler:
             fragment.inner_crc32,
         )
         with self._lock:
-            retired = list(self._expire_locked(current_time))
+            retired: list[_RetainedFragmentFile] = []
             if (
                 fragment.stream_id == self._barred_stream_id
                 and self._barred_generation is not None
@@ -2544,6 +2541,9 @@ class _SnapshotFragmentAssembler:
                         error_reason="conflicting v10 metadata for one generation",
                     )
 
+            # Only a fragment allowed to continue or replace the assembly
+            # may retire expired bytes before the timer publishes its timeout.
+            retired.extend(self._expire_locked(current_time))
             if source_key is not None and (
                 self._frontier_source_key is None
                 or source_key > self._frontier_source_key
@@ -3225,9 +3225,7 @@ class ScreenshotWatcher(QObject):
         owned_file: _RetainedFragmentFile | None = None,
     ) -> tuple[_FragmentAssemblyOutcome, bool]:
         with self._snapshot_publication_lock:
-            outcome = self._fragment_assembler.accept_snapshot(
-                snap, now=self._fragment_clock(),
-            )
+            outcome = self._fragment_assembler.accept_snapshot(snap)
             if outcome.accepted:
                 self._cancel_fragment_expiry()
             drain = False
