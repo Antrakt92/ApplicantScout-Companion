@@ -17,6 +17,7 @@ offscreen; run them explicitly with::
 """
 
 import os
+import sys
 import threading
 from time import monotonic
 
@@ -39,6 +40,25 @@ def isolated_user_profile(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> No
     # caches, or startup shortcuts. Never let those reach the actual user profile.
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "user-local-data"))
     monkeypatch.setenv("APPDATA", str(tmp_path / "user-roaming-data"))
+
+
+@pytest.fixture(autouse=True)
+def isolate_offscreen_foreground_hook(monkeypatch: pytest.MonkeyPatch) -> None:
+    if sys.platform != "win32" or os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+        return
+    from applicant_scout import overlay
+
+    # Offscreen widgets have no native foreground relationship. Keep their
+    # tests independent of the desktop and leave dedicated hook tests free to
+    # supply their own overlay hook or exercise the native class directly.
+    class PassiveForegroundHook:
+        def start(self, _callback: object) -> None:
+            pass
+
+        def stop(self) -> None:
+            pass
+
+    monkeypatch.setattr(overlay, "ForegroundHook", PassiveForegroundHook)
 
 
 @pytest.fixture(autouse=True)
