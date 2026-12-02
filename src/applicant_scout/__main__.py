@@ -4959,14 +4959,15 @@ def _commit_settings_apply(ctx: SettingsApplyCtx) -> _SettingsApplyResult:
     persisted_snapshot = ctx.prepared.persisted_snapshot
     apply_credentials = ctx.prepared.apply_credentials
     new_wow_exit_timer = ctx.wow_exit_timer
-    wow_sync_changed = old_cfg.sync_with_wow != new_cfg.sync_with_wow
+    enable_wow_sync = new_cfg.sync_with_wow and not old_cfg.sync_with_wow
+    disable_wow_sync = old_cfg.sync_with_wow and not new_cfg.sync_with_wow
     new_watcher = ctx.watcher
     current_screenshots_dir = ctx.current_screenshots_dir
     try:
-        if wow_sync_changed:
+        if enable_wow_sync:
             new_wow_exit_timer = _apply_wow_sync_runtime(
                 ctx.app,
-                new_cfg.sync_with_wow,
+                True,
                 ctx.wow_exit_timer,
                 quit_app=ctx.quit_app,
                 can_quit=ctx.can_quit,
@@ -4988,12 +4989,18 @@ def _commit_settings_apply(ctx: SettingsApplyCtx) -> _SettingsApplyResult:
                 live_snapshot_cache_writer=ctx.live_snapshot_cache_writer,
             )
             current_screenshots_dir = new_screenshots_dir
+        # Disabling sync retires the timer and its WoW observation state. Keep
+        # them alive until the fallible screenshot watcher change commits.
+        if disable_wow_sync:
+            new_wow_exit_timer = _apply_wow_sync_runtime(
+                ctx.app, False, new_wow_exit_timer, configure_startup=False,
+            )
     except Exception:
-        if wow_sync_changed:
+        if enable_wow_sync:
             try:
                 _apply_wow_sync_runtime(
                     ctx.app,
-                    old_cfg.sync_with_wow,
+                    False,
                     new_wow_exit_timer,
                     quit_app=ctx.quit_app,
                     can_quit=ctx.can_quit,

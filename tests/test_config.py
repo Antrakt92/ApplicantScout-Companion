@@ -5869,6 +5869,78 @@ def test_settings_change_disable_wow_sync_keeps_saved_config_when_helper_stop_fa
     assert "stop failed" in caplog.text
 
 
+def test_settings_change_keeps_active_wow_timer_when_screenshot_replacement_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp,
+):
+    screenshots = _valid_screenshots_dir(tmp_path)
+    cfg = _cfg(tmp_path, screenshots_path=screenshots)
+    cfg.sync_with_wow = True
+    new_root = tmp_path / "Other World of Warcraft" / "_retail_"
+    (new_root / "Interface" / "AddOns").mkdir(parents=True)
+    values = SimpleNamespace(
+        wcl_client_id=cfg.wcl_client_id,
+        wcl_client_secret=cfg.wcl_client_secret,
+        region=cfg.region,
+        screenshots_path=str(new_root / "Screenshots"),
+        metric_preferences=cfg.metric_preferences,
+        sync_with_wow=False,
+    )
+    calls: list[str] = []
+    timer = main_mod._start_wow_lifecycle_timer(qapp, has_seen_wow=True)
+    lifecycle_state = timer._applicant_scout_wow_lifecycle_state
+    timer.start(60_000)
+    active_watcher = object()
+
+    def fail_replacement(*_args, **_kwargs):
+        raise RuntimeError("could not start replacement observer")
+
+    monkeypatch.setattr(main_mod, "_replace_screenshots_runtime", fail_replacement)
+    monkeypatch.setattr(main_mod, "_persist_settings_values", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(main_mod, "_restore_persisted_config_snapshot", lambda _snapshot: None)
+    monkeypatch.setattr(main_mod, "stop_current_session_watcher", lambda: calls.append("stop") or True)
+    monkeypatch.setattr(main_mod, "start_wow_sync_watcher", lambda **_kwargs: calls.append("start"))
+    monkeypatch.setattr(main_mod, "_start_wow_lifecycle_timer", lambda *_args, **_kwargs: main_mod.QTimer())
+
+    def apply():
+        return main_mod._apply_settings_change(
+            app=qapp,
+            cfg=cfg,
+            values=values,
+            apply_credentials=False,
+            auth=object(),
+            wcl_client=SimpleNamespace(region=cfg.region),
+            region_runtime=main_mod._WCLRegionRuntime(cfg.region),
+            window=SimpleNamespace(apply_metric_preferences=lambda _prefs: None),
+            watcher=active_watcher,
+            current_screenshots_dir=screenshots,
+            machine=object(),
+            decode_failed_callback=lambda *_args: None,
+            signal_gate=main_mod._WatcherSignalGate(),
+            wow_exit_timer=timer,
+            quit_app=lambda: None,
+            can_quit=lambda: True,
+        )
+
+    try:
+        with pytest.raises(RuntimeError, match="could not start replacement observer"):
+            apply()
+        assert timer.isActive()
+        assert timer._applicant_scout_wow_lifecycle_state is lifecycle_state
+        assert lifecycle_state["active"] is True
+        assert calls == []
+
+        values.screenshots_path = str(screenshots)
+        result = apply()
+        assert not result.cfg.sync_with_wow
+        assert result.wow_exit_timer is None
+        assert result.watcher is active_watcher
+        assert not timer.isActive()
+        assert lifecycle_state["active"] is False
+        assert calls == ["stop"]
+    finally:
+        timer.stop()
+
+
 def test_wow_sync_runtime_apply_starts_and_stops_lifecycle_timer(
     monkeypatch: pytest.MonkeyPatch,
 ):
