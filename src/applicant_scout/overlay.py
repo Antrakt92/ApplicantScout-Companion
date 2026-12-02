@@ -9442,10 +9442,6 @@ def _package_fit_colour(package: PackageFit) -> str:
     return fit_colour(package.score)
 
 
-def _app_update_message(latest_version: str) -> str:
-    return _overlay_health.app_update_message(latest_version)
-
-
 def _format_listing_tooltip(listing: Listing | None) -> str:
     return _presenters.format_listing_tooltip(listing)
 

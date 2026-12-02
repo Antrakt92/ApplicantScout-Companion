@@ -4684,10 +4684,6 @@ class _SettingsApplyOutcome:
     rollback_snapshot: _PersistedConfigSnapshot | None = None
 
 
-class _SettingsApplySignals(QObject):
-    finished = Signal(object)
-
-
 class _CoalescedSettingsApplier(QObject):
     """Snapshot-and-return settings pipeline (H3).
 
