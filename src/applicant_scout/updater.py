@@ -177,11 +177,11 @@ def expected_install_total_bytes(*, installer_size_bytes: int) -> int | None:
 
 
 def measure_directory_bytes(path: Path) -> int:
-    """Best-effort recursive byte size; missing/unreadable parts count as 0."""
+    """Best-effort size of staged files, excluding redirected directories."""
     total = 0
     stack = [path]
     try:
-        if not path.is_dir():
+        if not path.is_dir(follow_symlinks=False) or path.is_junction():
             return 0
     except OSError:
         return 0
@@ -191,6 +191,8 @@ def measure_directory_bytes(path: Path) -> int:
             with os.scandir(current) as entries:
                 for entry in entries:
                     try:
+                        if entry.is_junction():
+                            continue
                         if entry.is_dir(follow_symlinks=False):
                             stack.append(Path(entry.path))
                         elif entry.is_file(follow_symlinks=False):

@@ -4,6 +4,7 @@ import hashlib
 import os
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1788,6 +1789,27 @@ def test_measure_directory_bytes_sums_recursively(tmp_path):
     assert updater_mod.measure_directory_bytes(root) == 35
     assert updater_mod.measure_directory_bytes(tmp_path / "missing") == 0
     assert updater_mod.measure_directory_bytes(root / "a.bin") == 0
+
+
+def test_install_progress_skips_junction_entries(tmp_path, monkeypatch):
+    root = tmp_path / "stage"
+    root.mkdir()
+    entry = SimpleNamespace(
+        path=str(root / "linked-directory"),
+        is_junction=lambda: True,
+        is_dir=lambda **_: True,
+    )
+    visited = []
+
+    def scan(path):
+        visited.append(path)
+        if path != root:
+            pytest.fail("installation progress left the staging tree")
+        return nullcontext([entry])
+
+    monkeypatch.setattr(updater_mod.os, "scandir", scan)
+    assert updater_mod.measure_directory_bytes(root) == 0
+    assert visited == [root]
 
 
 def test_install_estimator_is_monotonic_and_caps_below_complete(tmp_path):
