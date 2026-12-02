@@ -2782,9 +2782,10 @@ class ScreenshotWatcher(QObject):
                     # The Windows backend in watchdog 7 has a separate I/O thread.
                     # It can exit while the emitter keeps polling an empty queue.
                     reader = getattr(emitter, "_reader", None)
-                    reader_thread = getattr(reader, "_reader_thread", None)
-                    if reader_thread is not None and not reader_thread.is_alive():
-                        return False
+                    if reader is not None:
+                        reader_thread = reader._reader_thread
+                        if reader_thread is None or not reader_thread.is_alive():
+                            return False
         except Exception:  # noqa: BLE001 - broken watchdog state is unhealthy
             return False
         return True
@@ -2815,7 +2816,9 @@ class ScreenshotWatcher(QObject):
         # Observer first so any new file arriving during the backlog scan still
         # gets routed through _on_new_file. Both paths share _work_claims, so
         # only one may decode a given file generation.
-        observer = Observer()
+        # Windows watchdog batches the events after the first native read for
+        # its timeout. Keep that window short for the live QR transport.
+        observer = Observer(timeout=0.02) if sys.platform == "win32" else Observer()
         # Transfer even a partially started observer to the caller's rollback.
         self._observer = observer
         observer.schedule(

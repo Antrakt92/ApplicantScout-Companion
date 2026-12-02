@@ -1,9 +1,9 @@
-Qt 6.12.0 bundled third-party notices
+Qt 6.12.1 bundled third-party notices
 ====================================
 
-Source: qt-everywhere-src-6.12.0.tar.xz
-SHA-256: 98ff4f44bac6ec3e1e62ee2a4316ae0e3d15badb015d753cc0268a20db52f165
-https://download.qt.io/official_releases/qt/6.12/6.12.0/single/qt-everywhere-src-6.12.0.tar.xz
+Source: qt-everywhere-src-6.12.1.tar.xz
+SHA-256: cedb7a6dd4aec5d1c9d03df46028a523c9a274869528a6f3041667f47d14966f
+https://download.qt.io/official_releases/qt/6.12/6.12.1/single/qt-everywhere-src-6.12.1.tar.xz
 
 This collection preserves the source attribution records and their referenced
 license texts from QtBase, QtSvg and QtImageFormats. These modules supply the
@@ -78,7 +78,6 @@ Attribution: qtbase/src/3rdparty/emoji-segmenter/qt_attribution.json; Id: emoji-
 Qt usage: Used in QtGui for parsing complex emoji sequences. Can be configured using the -emojisegmenter option.
 License expression: Apache-2.0
 Copyright 2019 Google LLC
-License text:
 
 forkfd (version not specified)
 Attribution: qtbase/src/3rdparty/forkfd/qt_attribution.json; Id: forkfd
@@ -88,7 +87,7 @@ Copyright (C) 2016 Intel Corporation
 Copyright (C) 2015 Klarälvdalens Datakonsult AB, a KDAB Group company, info@kdab.com
 License text: qtbase/src/3rdparty/forkfd/LICENSE
 
-Freetype 2 (2.14.3)
+Freetype 2 (2.15.0)
 Attribution: qtbase/src/3rdparty/freetype/qt_attribution.json; Id: freetype
 Qt usage: Optionally used in Qt GUI and platform plugins. Configure with -no-freetype, or -system-freetype to avoid.
 License expression: FTL OR GPL-2.0-only
@@ -155,7 +154,7 @@ License expression: Apache-2.0
 Copyright (C) 2025 Gradle Inc.
 License text: qtbase/src/3rdparty/gradle/LICENSE
 
-HarfBuzz-NG (14.5.0)
+HarfBuzz-NG (15.1.0)
 Attribution: qtbase/src/3rdparty/harfbuzz-ng/qt_attribution.json; Id: harfbuzz-ng
 Qt usage: Optionally used in Qt GUI. Configure with -system-harfbuzz to force the use of the system library, or -qt-harfbuzz to link statically to the library that is bundled with your Qt version.
 License expression: MIT
@@ -185,14 +184,14 @@ License expression: LicenseRef-ICC-License
 Copyright International Color Consortium, 2015
 License text: qtbase/src/3rdparty/icc/LICENSE.txt
 
-LibJPEG-turbo (3.2.0)
+LibJPEG-turbo (3.2.1)
 Attribution: qtbase/src/3rdparty/libjpeg/qt_attribution.json; Id: libjpeg
 Qt usage: Used in the qjpeg image plugin. Configure with -system-libjpeg or -no-libjpeg to avoid.
 License expression: IJG AND BSD-3-Clause
-See the reproduced license text.
-License text:
+License text: qtbase/src/3rdparty/libjpeg/LICENSE
+License text: qtbase/src/3rdparty/libjpeg/ijg-license.txt
 
-LibPNG (1.6.58)
+LibPNG (1.6.59)
 Attribution: qtbase/src/3rdparty/libpng/qt_attribution.json; Id: libpng
 Qt usage: Used in the qpng image plugin. Configure with -system-libpng or -no-libpng to avoid.
 License expression: Libpng AND libpng-2.0
@@ -242,13 +241,12 @@ Attribution: qtbase/src/3rdparty/md4/qt_attribution.json; Id: md4
 Qt usage: Used in Qt Core (QCryptographicHash).
 License expression: CC0-1.0
 Written by Alexander Peslyak - better known as Solar Designer <solar@openwall.com> - in 2001, and placed in the public domain. There's absolutely no warranty.
-License text:
 
-MD4C (0.5.3)
+MD4C (0.6.0)
 Attribution: qtbase/src/3rdparty/md4c/qt_attribution.json; Id: md4c
 Qt usage: Optionally used in QTextDocument if configured with textmarkdownreader.
 License expression: MIT
-Copyright © 2016-2024 Martin Mitáš
+Copyright © 2016-2026 Martin Mitáš
 License text: qtbase/src/3rdparty/md4c/LICENSE.md
 
 MD5 (version not specified)
@@ -256,9 +254,8 @@ Attribution: qtbase/src/3rdparty/md5/qt_attribution.json; Id: md5
 Qt usage: Used in Qt Core (QCryptographicHash).
 License expression: CC0-1.0
 Written by Colin Plumb in 1993, no copyright is claimed. Ian Jackson <ian@chiark.greenend.org.uk>.
-License text:
 
-PCRE2 (10.48)
+PCRE2 (10.49)
 Attribution: qtbase/src/3rdparty/pcre2/qt_attribution.json; Id: pcre2
 Qt usage: Used in Qt Core (QRegularExpression).
 License expression: LicenseRef-BSD-3-Clause-with-PCRE2-Binary-Like-Packages-Exception
@@ -267,7 +264,7 @@ Copyright (c) 2007-2024 Philip Hazel
 Copyright (c) 2010-2024 Zoltan Herczeg
 License text: qtbase/src/3rdparty/pcre2/LICENCE.md
 
-PCRE2 - Stack-less Just-In-Time Compiler (10.48)
+PCRE2 - Stack-less Just-In-Time Compiler (10.49)
 Attribution: qtbase/src/3rdparty/pcre2/qt_attribution.json; Id: pcre2-sljit
 Qt usage: Used in Qt Core (QRegularExpression).
 License expression: BSD-2-Clause
@@ -294,7 +291,6 @@ Qt usage: Used in Qt Core (QCryptographicHash).
 License expression: LicenseRef-SHA1-Public-Domain
 Copyright (C) Dominik Reichl <dominik.reichl@t-online.de>
 Copyright (C) 2016 The Qt Company Ltd
-License text:
 
 Secure Hash Algorithm SHA-3 - brg_endian (1.0.0)
 Attribution: qtbase/src/3rdparty/sha3/qt_attribution.json; Id: sha3_endian
@@ -319,20 +315,18 @@ License expression: CC0-1.0
 Copyright (C) 2012-2014 Jean-Philippe Aumasson
 Copyright (C) 2012-2014 Daniel J. Bernstein <djb@cr.yp.to>
 Copyright (C) 2016 Intel Corporation
-License text:
 
-SQLite (3.53.4)
+SQLite (3.54.1)
 Attribution: qtbase/src/3rdparty/sqlite/qt_attribution.json; Id: sqlite
 Qt usage: Used in Qt SQL Lite plugin. Configure Qt with -system-sqlite or -no-sqlite to avoid.
 License expression: blessing
 The authors disclaim copyright to the source code. However, a license can be obtained if needed.
-License text:
 
-TinyCBOR (7.0)
+TinyCBOR (7.1)
 Attribution: qtbase/src/3rdparty/tinycbor/qt_attribution.json; Id: tinycbor
 Qt usage: Used for QCborStreamReader and QCborStreamWriter.
 License expression: MIT
-Copyright (C) 2015-2025 Intel Corporation
+Copyright (C) 2015-2026 Intel Corporation
 License text: qtbase/src/3rdparty/tinycbor/LICENSE
 
 Vulkan Memory Allocator (3.3.0)
@@ -580,7 +574,6 @@ Attribution: qtbase/src/3rdparty/wintab/qt_attribution.json; Id: wintab
 Qt usage: Used in the Qt platform plugin for Windows. Configure with -no-feature-tabletevent to avoid.
 License expression: LicenseRef-Lcs-Telegraphics
 Copyright 1991-1998 by LCS/Telegraphics.
-License text:
 
 XCB-XInput (version not specified)
 Attribution: qtbase/src/3rdparty/xcb/qt_attribution.json; Id: xcb-xinput
@@ -593,7 +586,7 @@ Copyright (C) 2006 Peter Hutterer
 Copyright (C) 2013 Daniel Martin
 License text: qtbase/src/3rdparty/xcb/LICENSE
 
-Data Compression Library (zlib) (1.3.2)
+Data Compression Library (zlib) (1.4)
 Attribution: qtbase/src/3rdparty/zlib/qt_attribution.json; Id: zlib
 Qt usage: Optionally used in Qt Core and development tools. Configure with -system-zlib to avoid.
 License expression: Zlib
@@ -605,7 +598,6 @@ Attribution: qtbase/src/corelib/global/qt_attribution.json; Id: tlexpected
 Qt usage: Available as a private type in all Qt modules
 License expression: CC0-1.0
 To the extent possible under law, Sy Brand has waived all copyright and related or neighboring rights to the expected library. This work is published from: United Kingdom.
-License text:
 
 QEventDispatcher on macOS (version not specified)
 Attribution: qtbase/src/corelib/kernel/qt_attribution.json; Id: qeventdispatcher_cf
@@ -619,21 +611,18 @@ Attribution: qtbase/src/corelib/mimetypes/3rdparty/qt_attribution.json; Id: tika
 Qt usage: Qt Core uses a copy of the Apache Tika MimeType Definitions if shared-mime-info isn't installed on the system.
 License expression: Apache-2.0
 Copyright 2026 The Apache Software Foundation
-License text:
 
 Unicode Character Database (UCD) (36)
 Attribution: qtbase/src/corelib/text/qt_attribution.json; Id: unicode-character-database
 Qt usage: Qt Core uses data obtained from UCD files for working with characters and strings.
 License expression: Unicode-3.0
 Copyright (C) 1991-2025 Unicode, Inc.
-License text:
 
 Unicode Common Locale Data Repository (CLDR) (v48.2)
 Attribution: qtbase/src/corelib/text/qt_attribution.json; Id: unicode-cldr
 Qt usage: Used in Qt Core (QTimeZone, QLocale).
 License expression: Unicode-3.0
 Copyright (C) 2004-2025 Unicode, Inc.
-License text:
 
 libdbus-1 headers (1.13.12)
 Attribution: qtbase/src/dbus/qt_attribution.json; Id: libdbus-1-headers
@@ -695,7 +684,7 @@ License expression: BSD-3-Clause
 Copyright 2002, 2003, 2005, 2006, 2008, 2010, 2015 Adobe Systems
 License text: qtbase/src/gui/text/LICENSE.AGLFN.txt
 
-XSVG (version not specified)
+XSVG (0.2.1)
 Attribution: qtbase/src/gui/util/qt_attribution.json; Id: xsvg
 Qt usage: Used in the Qt GUI library.
 License expression: HPND-sell-variant
@@ -725,7 +714,7 @@ License text: qtbase/src/testinternal/3rdparty/cmake/Copyright.txt
 
 Catch2 (2.13.10)
 Attribution: qtbase/src/testlib/3rdparty/catch2/qt_attribution.json; Id: catch2
-Qt usage: Used for testing of the Qt Test module.
+Qt usage: A standalone header file used for testing of the Qt Test module. Shipped in the private QtTest include directory for convenience.
 License expression: BSL-1.0
 Copyright (c) 2022 Two Blue Cubes Ltd. All rights reserved.
 License text: qtbase/src/testlib/3rdparty/catch2/LICENSE.txt
@@ -754,6 +743,44 @@ License expression: BSD-4-Clause
 Copyright (C) 2000-2017 Julian Seward
 Copyright (C) 2003-2017 Josef Weidendorfer.
 License text: qtbase/src/testlib/3rdparty/valgrind/LICENSE.txt
+
+Entry Index First (1.0.0)
+Attribution: qtbase/tests/auto/cmake/RunCMake/Sbom/attributions/entry_index/qt_attribution.json; Id: entry-index-first
+Qt usage: Used for testing SBOM ATTRIBUTION_ENTRY_INDEX handling.
+License expression: MIT
+Copyright (C) 2026 Entry Index First Authors
+
+Entry Index Second (2.0.0)
+Attribution: qtbase/tests/auto/cmake/RunCMake/Sbom/attributions/entry_index/qt_attribution.json; Id: entry-index-second
+Qt usage: Used for testing SBOM ATTRIBUTION_ENTRY_INDEX handling.
+License expression: MIT
+Copyright (C) 2026 Entry Index Second Authors
+
+Entry Index Third (3.0.0)
+Attribution: qtbase/tests/auto/cmake/RunCMake/Sbom/attributions/entry_index/qt_attribution.json; Id: entry-index-third
+Qt usage: Used for testing SBOM ATTRIBUTION_ENTRY_INDEX handling.
+License expression: MIT
+Copyright (C) 2026 Entry Index Third Authors
+
+Sbom Test Parent (1.2.3)
+Attribution: qtbase/tests/auto/cmake/RunCMake/Sbom/attributions/multi_entry/qt_attribution.json; Id: sbom-test-parent
+Qt usage: Used for testing SBOM attribution handling.
+License expression: MIT
+Copyright (C) 2026 Sbom Test Parent Authors
+Copyright (C) 2026 Sbom Test Parent Contributors
+
+Sbom Test Child (9.9.9)
+Attribution: qtbase/tests/auto/cmake/RunCMake/Sbom/attributions/multi_entry/qt_attribution.json; Id: sbom-test-child
+Qt usage: Used for testing SBOM attribution handling.
+License expression: BSD-3-Clause
+Copyright (C) 2026 Sbom Test Child Authors
+
+WebGradients (version not specified)
+Attribution: qtbase/util/gradientgen/qt_attribution.json; Id: webgradients
+Qt usage: Used in Qt GUI to provide presets for QGradient.
+License expression: MIT
+Copyright (c) 2017 itmeo
+License text: qtbase/util/gradientgen/LICENSE.WEBGRADIENTS.txt
 
 TIFF Software Distribution (libtiff) (4.7.2)
 Attribution: qtimageformats/src/3rdparty/libtiff/qt_attribution.json; Id: libtiff
@@ -824,52 +851,6 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
 THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-==============================================================================
-Source: qtbase/src/3rdparty/D3D12MemoryAllocator/LICENSE.txt
-==============================================================================
-Copyright (c) 2019-2026 Advanced Micro Devices, Inc. All rights reserved.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-
-==============================================================================
-Source: qtbase/src/3rdparty/VulkanMemoryAllocator/LICENSE.txt
-==============================================================================
-Copyright (c) 2017-2019 Advanced Micro Devices, Inc. All rights reserved.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
 
 ==============================================================================
 Source: qtbase/src/3rdparty/android/LICENSE
@@ -1208,6 +1189,29 @@ For more information, please see
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+==============================================================================
+Source: qtbase/src/3rdparty/D3D12MemoryAllocator/LICENSE.txt
+==============================================================================
+Copyright (c) 2019-2026 Advanced Micro Devices, Inc. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 ==============================================================================
 Source: qtbase/src/3rdparty/double-conversion/LICENSE
@@ -1974,8 +1978,7 @@ jloup@gzip.org          madler@alumni.caltech.edu
 ==============================================================================
 Source: qtbase/src/3rdparty/gradle/LICENSE
 ==============================================================================
-
-                                 Apache License
+Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
 
@@ -2456,6 +2459,195 @@ profile shall have the original identification and copyright information removed
 shall not be misrepresented as the original profile.
 
 (original source location: http://www.color.org/srgbprofiles.xalter)
+
+==============================================================================
+Source: qtbase/src/3rdparty/libjpeg/ijg-license.txt
+==============================================================================
+The authors make NO WARRANTY or representation, either express or implied,
+with respect to this software, its quality, accuracy, merchantability, or
+fitness for a particular purpose.  This software is provided "AS IS", and you,
+its user, assume the entire risk as to its quality and accuracy.
+
+This software is copyright (C) 1991-2020, Thomas G. Lane, Guido Vollbeding.
+All Rights Reserved except as specified below.
+
+Permission is hereby granted to use, copy, modify, and distribute this
+software (or portions thereof) for any purpose, without fee, subject to these
+conditions:
+(1) If any part of the source code for this software is distributed, then this
+README file must be included, with this copyright and no-warranty notice
+unaltered; and any additions, deletions, or changes to the original files
+must be clearly indicated in accompanying documentation.
+(2) If only executable code is distributed, then the accompanying
+documentation must state that "this software is based in part on the work of
+the Independent JPEG Group".
+(3) Permission for use of this software is granted only if the user accepts
+full responsibility for any undesirable consequences; the authors accept
+NO LIABILITY for damages of any kind.
+
+These conditions apply to any software derived from or based on the IJG code,
+not just to the unmodified library.  If you use our work, you ought to
+acknowledge us.
+
+Permission is NOT granted for the use of any IJG author's name or company name
+in advertising or publicity relating to this software or products derived from
+it.  This software may be referred to only as "the Independent JPEG Group's
+software".
+
+We specifically permit and encourage the use of this software as the basis of
+commercial products, provided that all warranty or liability claims are
+assumed by the product vendor.
+
+==============================================================================
+Source: qtbase/src/3rdparty/libjpeg/LICENSE
+==============================================================================
+libjpeg-turbo Licenses
+======================
+
+libjpeg-turbo is covered by two compatible BSD-style open source licenses:
+
+- The IJG (Independent JPEG Group) License, which is listed in
+  [README.ijg](README.ijg)
+
+  This license applies to the libjpeg API library and associated programs,
+  including any code inherited from libjpeg and any modifications to that
+  code.
+
+- The Modified (3-clause) BSD License, which is listed below
+
+  This license applies to the TurboJPEG API library and associated programs,
+  [libspng](https://libspng.org) (which is used by cjpeg and djpeg), and the
+  build/test system.
+
+  * The TurboJPEG API library wraps the libjpeg API library, so in the context
+    of the overall TurboJPEG API library, both the terms of the IJG License and
+    the terms of the Modified (3-clause) BSD License apply.
+  * cjpeg and djpeg use libspng, so in the context of those programs, both the
+    terms of the IJG License and the terms of the Modified (3-clause) BSD
+    License apply.
+
+
+Component Licenses
+==================
+
+Some of libjpeg-turbo's modules and internal dependencies are covered by less
+restrictive licenses, but in the context of libjpeg-turbo as a whole, the terms
+of the less restrictive licenses are subsumed by either the IJG License or the
+Modified BSD License.  (In other words, the terms of the less restrictive
+licenses are satisfied if the terms of the IJG and Modified BSD Licenses are
+satisfied.)
+
+- The libjpeg-turbo SIMD source code and zlib are covered by the
+  [zlib License](https://spdx.org/licenses/Zlib.html), which is subsumed by the
+  IJG License in the context of the cjpeg and djpeg programs and the libjpeg
+  API library.
+
+- Some of the libspng source code is covered by the
+  [PNG Reference Library License v2](https://spdx.org/licenses/libpng-2.0.html),
+  which is subsumed by the IJG License in the context of the cjpeg and djpeg
+  programs and the TurboJPEG API library.
+
+- Most of the libspng source code is covered by the
+  [Simplified (2-clause) BSD License](https://spdx.org/licenses/BSD-2-Clause.html),
+  which is subsumed by the Modified BSD License in the context of the cjpeg and
+  djpeg programs and the TurboJPEG API library.
+
+
+Complying with the libjpeg-turbo Licenses
+=========================================
+
+This section provides a roll-up of the libjpeg-turbo licensing terms, to the
+best of our understanding.  This is not a license in and of itself.  It is
+intended solely for clarification.
+
+1.  If you are distributing a modified version of the libjpeg-turbo source,
+    then:
+
+    1.  You cannot alter or remove any existing copyright or license notices
+        from the source.
+
+        **Origin**
+        - Clause 1 of the IJG License
+        - Clause 1 of the Modified BSD License
+
+    2.  You must add your own copyright notice to the header of each source
+        file you modified, so others can tell that you modified that file.  (If
+        there is not an existing copyright header in that file, then you can
+        simply add a notice stating that you modified the file.)
+
+        **Origin**
+        - Clause 1 of the IJG License
+
+    3.  You must include the IJG README file, and you must not alter any of the
+        copyright or license text in that file.
+
+        **Origin**
+        - Clause 1 of the IJG License
+
+2.  If you are distributing only libjpeg-turbo binaries without the source, or
+    if you are distributing an application that statically links with
+    libjpeg-turbo, then:
+
+    1.  Your product documentation must include a message stating:
+
+        This software is based in part on the work of the Independent JPEG
+        Group.
+
+        **Origin**
+        - Clause 2 of the IJG license
+
+    2.  If your binary distribution includes or uses the TurboJPEG API or
+        associated programs, cjpeg, or djpeg, then your product documentation
+        must include the text of the Modified BSD License (see below.)
+
+        **Origin**
+        - Clause 2 of the Modified BSD License
+
+3.  You cannot use the name of the IJG or The libjpeg-turbo Project or the
+    contributors thereof in advertising, publicity, etc.
+
+    **Origin**
+    - IJG License
+    - Clause 3 of the Modified BSD License
+
+4.  The authors and distributors do not warrant libjpeg-turbo to be free of
+    defects, nor do we accept any liability for undesirable consequences
+    resulting from your use of the software.
+
+    **Origin**
+    - IJG License
+    - Modified BSD License
+
+
+The Modified (3-clause) BSD License
+===================================
+
+Copyright (C) 2009-2026 D. R. Commander<br>
+Copyright (C) 2018-2023 Randy <randy408@protonmail.com>
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+- Redistributions of source code must retain the above copyright notice,
+  this list of conditions and the following disclaimer.
+- Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+- Neither the name of the libjpeg-turbo Project nor the names of its
+  contributors may be used to endorse or promote products derived from this
+  software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS",
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE COPYRIGHT HOLDERS OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
 Source: qtbase/src/3rdparty/libpng/LICENSE
@@ -3009,10 +3201,9 @@ Source: qtbase/src/3rdparty/libpsl/src/LICENSE.chromium
 ==============================================================================
 Source: qtbase/src/3rdparty/md4c/LICENSE.md
 ==============================================================================
-
 # The MIT License (MIT)
 
-Copyright © 2016-2024 Martin Mitáš
+Copyright © 2016-2026 Martin Mitáš
 
 Permission is hereby granted, free of charge, to any person obtaining a
 copy of this software and associated documentation files (the “Software”),
@@ -3378,6 +3569,29 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
+Source: qtbase/src/3rdparty/VulkanMemoryAllocator/LICENSE.txt
+==============================================================================
+Copyright (c) 2017-2019 Advanced Micro Devices, Inc. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+==============================================================================
 Source: qtbase/src/3rdparty/wasm/DEJAVU-LICENSE
 ==============================================================================
 Fonts are (c) Bitstream (see below). DejaVu changes are in public domain.
@@ -3567,28 +3781,6 @@ has requested that any alterations which yield different font metrics be
 given a different name.
 
 $Id$
-
-==============================================================================
-Source: qtbase/src/3rdparty/wayland/protocols/MIT_LICENSE.txt
-==============================================================================
-Permission is hereby granted, free of charge, to any person obtaining a
-copy of this software and associated documentation files (the "Software"),
-to deal in the Software without restriction, including without limitation
-the rights to use, copy, modify, merge, publish, distribute, sublicense,
-and/or sell copies of the Software, and to permit persons to whom the
-Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice (including the next
-paragraph) shall be included in all copies or substantial portions of the
-Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
-THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
 Source: qtbase/src/3rdparty/wayland/protocols/appmenu/LGPL-2.1-or-later.txt
@@ -4063,6 +4255,28 @@ Ty Coon, President of Vice
 That's all there is to it!
 
 ==============================================================================
+Source: qtbase/src/3rdparty/wayland/protocols/MIT_LICENSE.txt
+==============================================================================
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice (including the next
+paragraph) shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+==============================================================================
 Source: qtbase/src/3rdparty/wayland/protocols/text-input/v2/HPND_LICENSE.txt
 ==============================================================================
 Permission to use, copy, modify, distribute, and sell this
@@ -4116,7 +4330,7 @@ prior written authorization from the authors.
 ==============================================================================
 Source: qtbase/src/3rdparty/zlib/LICENSE
 ==============================================================================
-  This software is provided 'as-is', without any express or implied
+This software is provided 'as-is', without any express or implied
   warranty.  In no event will the authors be held liable for any damages
   arising from the use of this software.
 
@@ -4866,8 +5080,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ==============================================================================
 Source: qtbase/src/testlib/3rdparty/linux/LICENSE.txt
 ==============================================================================
-
-   NOTE! This copyright does *not* cover user programs that use kernel
+NOTE! This copyright does *not* cover user programs that use kernel
  services by normal system calls - this is merely considered normal use
  of the kernel, and does *not* fall under the heading of "derived work".
  Also note that the GPL below is copyrighted by the Free Software
@@ -4936,7 +5149,6 @@ patent must be licensed for everyone's free use or not licensed at all.
   The precise terms and conditions for copying, distribution and
 modification follow.
 
-
 		    GNU GENERAL PUBLIC LICENSE
    TERMS AND CONDITIONS FOR COPYING, DISTRIBUTION AND MODIFICATION
 
@@ -4991,7 +5203,6 @@ above, provided that you also meet all of these conditions:
     License.  (Exception: if the Program itself is interactive but
     does not normally print such an announcement, your work based on
     the Program is not required to print an announcement.)
-
 
 These requirements apply to the modified work as a whole.  If
 identifiable sections of that work are not derived from the Program,
@@ -5051,7 +5262,6 @@ access to copy the source code from the same place counts as
 distribution of the source code, even though third parties are not
 compelled to copy the source along with the object code.
 
-
   4. You may not copy, modify, sublicense, or distribute the Program
 except as expressly provided under this License.  Any attempt
 otherwise to copy, modify, sublicense or distribute the Program is
@@ -5109,7 +5319,6 @@ impose that choice.
 This section is intended to make thoroughly clear what is believed to
 be a consequence of the rest of this License.
 
-
   8. If the distribution and/or use of the Program is restricted in
 certain countries either by patents or by copyrighted interfaces, the
 original copyright holder who places the Program under this License
@@ -5162,7 +5371,6 @@ PROGRAMS), EVEN IF SUCH HOLDER OR OTHER PARTY HAS BEEN ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGES.
 
 		     END OF TERMS AND CONDITIONS
-
 
 	Appendix: How to Apply These Terms to Your New Programs
 
@@ -5226,7 +5434,7 @@ Public License instead of this License.
 ==============================================================================
 Source: qtbase/src/testlib/3rdparty/valgrind/LICENSE.txt
 ==============================================================================
- Copyright (C) 2000-2017 Julian Seward.  All rights reserved.
+Copyright (C) 2000-2017 Julian Seward.  All rights reserved.
  Copyright (C) 2003-2017 Josef Weidendorfer.  All rights reserved.
 
  Redistribution and use in source and binary forms, with or without
@@ -5259,6 +5467,31 @@ Source: qtbase/src/testlib/3rdparty/valgrind/LICENSE.txt
  WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
  NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
  SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+==============================================================================
+Source: qtbase/util/gradientgen/LICENSE.WEBGRADIENTS.txt
+==============================================================================
+MIT License
+
+Copyright (c) 2017 itmeo
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ==============================================================================
 Source: qtimageformats/src/3rdparty/libtiff/COPYRIGHT

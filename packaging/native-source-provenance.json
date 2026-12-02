@@ -53,115 +53,115 @@
       "unresolved": []
     },
     {
-      "name": "Qt 6.12.0 libraries and plugins (PySide6 Essentials)",
+      "name": "Qt 6.12.1 libraries and plugins (PySide6 Essentials)",
       "package": "PySide6-Essentials",
-      "version": "6.12.0",
+      "version": "6.12.1",
       "binaries": [
         {
           "path": "PySide6/plugins/generic/qtuiotouchplugin.dll",
-          "sha256": "8565656807db29cfb6170e6803181f24e0bed3aa1b14684d29694e375cc5ee96"
+          "sha256": "f4ff303109c8abe1328715133c096d9e6d658726b0f0045ac8d76dac119749af"
         },
         {
           "path": "PySide6/plugins/iconengines/qsvgicon.dll",
-          "sha256": "f9e21af351bd5d5629bc00e8e3796b552eca92d1a9645438c865b9c53af1714f"
+          "sha256": "a6e0966c300aff1be7c24c3e15d0147b6c6febab4b04e6496d5a795b7398bcf7"
         },
         {
           "path": "PySide6/plugins/imageformats/qgif.dll",
-          "sha256": "77782de4aa4f7b75a7cc4d3f24aee49da935c312ea13d25f4cda3a98d180145c"
+          "sha256": "b85f6ca86f7aaee4399a74b479a6e5db0a89fc3fd65aad3e4d90a3efe5ca07f9"
         },
         {
           "path": "PySide6/plugins/imageformats/qicns.dll",
-          "sha256": "93e2e588cd1036af3c6300b539d648b3825625788e59a3f0f1863d9901c9759f"
+          "sha256": "3c5e10b58dea33c3e0ef560d579dea95f90cab0ebbd129b50aff59b0062230a9"
         },
         {
           "path": "PySide6/plugins/imageformats/qico.dll",
-          "sha256": "a0e4d0d0319e075f6cc5f774084bf390f7af83600f38685c6bc9c407681cc22c"
+          "sha256": "10c3cdab01620d0aeff37cec3ecd31426524c2419caf34d0e005539720ef4e86"
         },
         {
           "path": "PySide6/plugins/imageformats/qjpeg.dll",
-          "sha256": "dd42bdcd229744a9515db82ba9a802c74b6589cc508c3e85fb30f06ba24b9da6"
+          "sha256": "7ba4675b056c0ffe6bc71d64287fd84a85bf5cf806f7c2f3263af092d1b661cf"
         },
         {
           "path": "PySide6/plugins/imageformats/qsvg.dll",
-          "sha256": "b63f97ed0ae60aa5bc332c37e429c1f31154e1eee358352b2c49598c5269843b"
+          "sha256": "77ac199821d7f4d458c266bdddf39e1df61d41215dd2bd8134a7d41769e6a452"
         },
         {
           "path": "PySide6/plugins/imageformats/qtga.dll",
-          "sha256": "ce95aa019d940533341b4f08a10ddd3b0393162678c47904251da77aeadfd34e"
+          "sha256": "526dd436293ebdd777e9864b5df0cea2606102788784aab1dd7fec6a64681f6f"
         },
         {
           "path": "PySide6/plugins/imageformats/qtiff.dll",
-          "sha256": "ce696a2dd2e57b8852f7d01834725f54a4d0be66c3d2c491df60fd907fece907"
+          "sha256": "b467060b22942e7dc2a4dd94d16f135cbf74067c55478e79ab116a64c12c21b3"
         },
         {
           "path": "PySide6/plugins/imageformats/qwbmp.dll",
-          "sha256": "e118243bd3528aa5fe6378a8839abe0efc200e891af06ee369b97b2ff239b89c"
+          "sha256": "ae7386d7cc402c500ba3142fb1f671cfab8a0470ae1d2a057c4757d44c59a661"
         },
         {
           "path": "PySide6/plugins/imageformats/qwebp.dll",
-          "sha256": "02ae5555b688f78aade5cedcd66c646b73d519460c008c23e75ad408bd152668"
+          "sha256": "0cc2bfaeb94bbb7bfafade139b30074c3c7dea233d9f3d1f026dafa38b83564b"
         },
         {
           "path": "PySide6/plugins/networkinformation/qnetworklistmanager.dll",
-          "sha256": "2bd047476183c76004221fb44adb7ada9b4b6ce5c2929d63ff67a5305b430f1a"
+          "sha256": "0e549c5d1ae0aeeabd8da9939f33bae21f8a7193a9cf4fdcc3bb30ad9cee996e"
         },
         {
           "path": "PySide6/plugins/platforms/qdirect2d.dll",
-          "sha256": "18213464be5a5a1d39af6a2c876ce21a6bb6a634c814651d09f0ef7e4719edc2"
+          "sha256": "1cdf49297db22d76b52794272bd0ed3a0bd3a1ccbe3430bf47d09569da610772"
         },
         {
           "path": "PySide6/plugins/platforms/qminimal.dll",
-          "sha256": "c9025bc5f4653c5aadac87f06ab391763e82adf792f6759c6027a78a5efcaf5c"
+          "sha256": "4786e50b37427519598d2fbd4657e0023cced2041fd6023c811a5c15151fc347"
         },
         {
           "path": "PySide6/plugins/platforms/qoffscreen.dll",
-          "sha256": "d24ef380ab0882d39f21539dcf57ab4213875a6fc658a53012f2d2fd275c6f69"
+          "sha256": "a5db827c70745f2c48f100a2077374fb0e7bdecb94d18c4abd19297810cfe070"
         },
         {
           "path": "PySide6/plugins/platforms/qwindows.dll",
-          "sha256": "ddd5cf6a96f058cfafcbc901ddeb5df010d755f0716beacfb557f8b27b733afe"
+          "sha256": "876b67dfb5157bd3193c4a7827d71bb5a80a1d9ebf9ac6b81347a17a2a3eecdc"
         },
         {
           "path": "PySide6/plugins/styles/qmodernwindowsstyle.dll",
-          "sha256": "74d4c47b56a942afb3723bb105900501bb8f91a46a8b592fa722cc4fdb2ce9bf"
+          "sha256": "34c07709cdf0cbfd2192d02a2fcc4b0e1a298cfb77f2ae6cbd5611e2ac902358"
         },
         {
           "path": "PySide6/plugins/tls/qcertonlybackend.dll",
-          "sha256": "87574d467b6f9640a15e37bf4183179c6a7cefc4dc84346b8f4cffb989cf1e12"
+          "sha256": "6cbcb3a2a96f0faa800b5f8ad72a0d20b954221b5e4abcf01ef2cea0c124177d"
         },
         {
           "path": "PySide6/plugins/tls/qopensslbackend.dll",
-          "sha256": "94b3492bc4087da2818e2749a5a03f7d810611b2e3648bd8d580ad087363046f"
+          "sha256": "2a4a8c00de0c475415d8a8c4f34e66d2e16a92e63641f9c25c047f879ac19a8e"
         },
         {
           "path": "PySide6/plugins/tls/qschannelbackend.dll",
-          "sha256": "2915a86a2531e65fd4905f0cc1c8dc353772a4f52aeda5100725dd9249db54d1"
+          "sha256": "f516af5fc205612431183f868734fa063567a7f862a5bc2d8e99b24d0f690680"
         },
         {
           "path": "PySide6/Qt6Core.dll",
-          "sha256": "f57ed38afd95d0306cca9d88d997f639f70c7628a4f1f064eae291d579487121"
+          "sha256": "2ddd0de52a60683fb8ae000e81755334a2892eb75e3b7a720a5cf721e6539835"
         },
         {
           "path": "PySide6/Qt6Gui.dll",
-          "sha256": "abd20026e190e8cc69667d1bea042db05cd353cc05e7da74b063c20b7da3f6cd"
+          "sha256": "a03a55835fc415136c6853b3606dbf2bfb54869deffefb7b9529a2c56a8ca62e"
         },
         {
           "path": "PySide6/Qt6Network.dll",
-          "sha256": "1c7c393b264ae78f4dee211656377a086c4be714bf768d3135f94f11c1d0be61"
+          "sha256": "95736d63efbe7a83af21c48302ee943e3b3b81e06da218c42e6db0d1ceeaa9c9"
         },
         {
           "path": "PySide6/Qt6Svg.dll",
-          "sha256": "8f1de5b28aab1eedb415c751c81f9cfaa2804242868c0ceea5f3fdb4b2babca4"
+          "sha256": "503533ea63d81c49a75edbb792bc05ca95184f7cc7dc1b957652ebe261633b72"
         },
         {
           "path": "PySide6/Qt6Widgets.dll",
-          "sha256": "2f62cbe2869fff4e20df7369c2786e1ec7ec290d5a63d1371b7f70cf06909c3f"
+          "sha256": "2cc6d2221d25d95c2571baabf6afbf7f014f2831e38939f1a206883db264ac76"
         }
       ],
       "sources": [
         {
-          "url": "https://download.qt.io/official_releases/qt/6.12/6.12.0/single/qt-everywhere-src-6.12.0.tar.xz",
-          "sha256": "98ff4f44bac6ec3e1e62ee2a4316ae0e3d15badb015d753cc0268a20db52f165"
+          "url": "https://download.qt.io/official_releases/qt/6.12/6.12.1/single/qt-everywhere-src-6.12.1.tar.xz",
+          "sha256": "cedb7a6dd4aec5d1c9d03df46028a523c9a274869528a6f3041667f47d14966f"
         }
       ],
       "build_instructions": "docs/NATIVE-QT-SOURCES.md",
@@ -170,11 +170,11 @@
     {
       "name": "Mesa 11.2.2 and LLVM 3.6.2 software OpenGL (PySide6)",
       "package": "PySide6-Essentials",
-      "version": "6.12.0",
+      "version": "6.12.1",
       "binaries": [
         {
           "path": "PySide6/opengl32sw.dll",
-          "sha256": "18aedc7a4b610f53bcc7b7a5c5ed9293c7e86f030e3273ad54ed3bb1ebd36702"
+          "sha256": "f1bc949f81f758f4c22357cf157e30409caf104d3c6b7293c15bd27c79434b9b"
         }
       ],
       "sources": [
@@ -193,37 +193,37 @@
     {
       "name": "PySide6 Essentials bindings",
       "package": "PySide6-Essentials",
-      "version": "6.12.0",
+      "version": "6.12.1",
       "binaries": [
         {
           "path": "PySide6/pyside6.abi3.dll",
-          "sha256": "d5b87ccb0a7c305854bd120242b0a75002d0b50a35532d0f6171e4ed0f3cc82a"
+          "sha256": "13b84605e0f3f40d63d628040430d0417a8e5482a07b463acbdd93df23a85773"
         },
         {
           "path": "PySide6/QtCore.pyd",
-          "sha256": "6486f6f0a2fec42fc8c652c0b76bb3ad0d44eaccad9c72e577116a075681eebb"
+          "sha256": "ecc4112cb22e01739b93020a0a6ffb2e518abb8e743fa32aacc4b8ca0205e1ea"
         },
         {
           "path": "PySide6/QtGui.pyd",
-          "sha256": "9ac544d1bcf8a26c408c63090d05506f8382d5378ee3a204e29a3ac5449c5b2b"
+          "sha256": "e777a631975e6b0af4cab322ac8b36a9cc635c6935d158e208c1888cdadc2653"
         },
         {
           "path": "PySide6/QtNetwork.pyd",
-          "sha256": "22bffdb2a431b5a986de255f7eb0fcd1fd7d9e85c53967978e2ab479b33a13c5"
+          "sha256": "9253c448f5a0859e0bb9d857bd564695b0a398093ef9cf577512e0a7f30fa4a3"
         },
         {
           "path": "PySide6/QtSvg.pyd",
-          "sha256": "c9bdacf14ce30f4de75179f999ff20d7a8856126dbebd3a518a5e1c2916a3a6d"
+          "sha256": "dbfe9c354b2e94e8933335d9c0e6ddf9734dec148375ee2599052fee42118ad4"
         },
         {
           "path": "PySide6/QtWidgets.pyd",
-          "sha256": "a8e323e56a93c1a8a70981c36a409c0a2546e7a08da5be8ca4e03dfd27febc2a"
+          "sha256": "1421084e9bd8423ba39b218ad7c5666515b517ec322580fc6dd94959dbe5581b"
         }
       ],
       "sources": [
         {
-          "url": "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.0-src/pyside-setup-everywhere-src-6.12.0.tar.xz",
-          "sha256": "099c1a597cf33c1b000e11cf68a0b82d216fb802bf81726efc720394f10c7751"
+          "url": "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/pyside-setup-everywhere-src-6.12.1.tar.xz",
+          "sha256": "0aa1cc6fccad1a3d326c01a793597d2c7cc9c81a9da2c2dd37e5d0bab04f2300"
         }
       ],
       "build_instructions": "docs/NATIVE-QT-SOURCES.md",
@@ -232,21 +232,21 @@
     {
       "name": "Shiboken6 runtime",
       "package": "shiboken6",
-      "version": "6.12.0",
+      "version": "6.12.1",
       "binaries": [
         {
           "path": "shiboken6/Shiboken.pyd",
-          "sha256": "8ccf415b2cefb5b6462504581ab1993fb41afe04e415931d8a72049f1c79b267"
+          "sha256": "b2b93e18a3f2ffe36dba31a3449de30fe49cd9daafe308eaa84afe75a06c6394"
         },
         {
           "path": "shiboken6/shiboken6.abi3.dll",
-          "sha256": "07c318c02be5a3a9f1475f5a2d0cd438f4d4ea3288c28e2e10bc5ebbbec8de86"
+          "sha256": "64634a0f9591481a8ff4ec218d6fa42c1d9712906a8cf6bdd5a419d42469885b"
         }
       ],
       "sources": [
         {
-          "url": "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.0-src/pyside-setup-everywhere-src-6.12.0.tar.xz",
-          "sha256": "099c1a597cf33c1b000e11cf68a0b82d216fb802bf81726efc720394f10c7751"
+          "url": "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/pyside-setup-everywhere-src-6.12.1.tar.xz",
+          "sha256": "0aa1cc6fccad1a3d326c01a793597d2c7cc9c81a9da2c2dd37e5d0bab04f2300"
         }
       ],
       "build_instructions": "docs/NATIVE-QT-SOURCES.md",

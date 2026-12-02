@@ -3447,7 +3447,11 @@ def test_watcher_start_cleans_observer_when_observer_start_raises(
             return self.alive
 
     observer = FakeObserver()
-    monkeypatch.setattr(screenshot_mod, "Observer", lambda: observer)
+    def make_observer(**kwargs):
+        assert kwargs == ({"timeout": 0.02} if screenshot_mod.sys.platform == "win32" else {})
+        return observer
+
+    monkeypatch.setattr(screenshot_mod, "Observer", make_observer)
     watcher = ScreenshotWatcher(tmp_path)
 
     with pytest.raises(RuntimeError, match="observer start failed"):
@@ -3493,7 +3497,7 @@ def test_watcher_start_cleans_observer_when_backlog_thread_start_raises(
             raise RuntimeError("thread start failed")
 
     observer = FakeObserver()
-    monkeypatch.setattr(screenshot_mod, "Observer", lambda: observer)
+    monkeypatch.setattr(screenshot_mod, "Observer", lambda **_kwargs: observer)
     monkeypatch.setattr(screenshot_mod.threading, "Thread", FailingThread)
     watcher = ScreenshotWatcher(tmp_path)
 
@@ -3610,7 +3614,7 @@ def test_watcher_callback_exception_is_contained(
     assert "watcher remains active" in caplog.text
 
 
-@pytest.mark.parametrize("failed_component", ["dispatcher", "native_reader"])
+@pytest.mark.parametrize("failed_component", ["dispatcher", "native_reader", "stopped_reader"])
 def test_watcher_supervisor_restarts_failed_observer_and_rescans_backlog(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -3638,13 +3642,16 @@ def test_watcher_supervisor_restarts_failed_observer_and_rescans_backlog(
         def is_alive(self) -> bool:
             return self.alive
 
-    if failed_component == "native_reader":
+    if failed_component != "dispatcher":
         class FakeWindowsObserver(FakeObserver):
             emitters = (
                 SimpleNamespace(
                     is_alive=lambda: True,
                     _reader=SimpleNamespace(
-                        _reader_thread=SimpleNamespace(is_alive=lambda: False),
+                        _reader_thread=(
+                            None if failed_component == "stopped_reader"
+                            else SimpleNamespace(is_alive=lambda: False)
+                        ),
                     ),
                 ),
             )
@@ -3657,7 +3664,7 @@ def test_watcher_supervisor_restarts_failed_observer_and_rescans_backlog(
     watcher._stopped.clear()
     watcher._observer = dead
     backlog_scans = threading.Event()
-    monkeypatch.setattr(screenshot_mod, "Observer", lambda: replacement)
+    monkeypatch.setattr(screenshot_mod, "Observer", lambda **_kwargs: replacement)
     monkeypatch.setattr(watcher, "_scan_recent_backlog", backlog_scans.set)
 
     assert watcher.ensure_running() is True

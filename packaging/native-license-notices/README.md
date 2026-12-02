@@ -17,8 +17,8 @@ files. Build tooling copies this directory into the packaged `licenses/` tree.
 | `GCC-14.2.0-RUNTIME-LICENSE-GPL-3.0.txt`, `GCC-14.2.0-RUNTIME-LICENSE-EXCEPTION.txt` | GPLv3 and GCC Runtime Library Exception 3.1 texts from GCC 14.2.0 for applicable GCC runtime code linked into the ZBar DLL. |
 | `libiconv-1.14-COPYING.LIB.txt` | Upstream Library GPL version 2 license text. |
 | `libiconv-1.14-NOTICES.txt` | GNU library copyright and version-2-or-later notices from the conversion, relocation and locale-support sources. |
-| `Qt-6.12.0-NOTICES.txt` | 89 source attribution records from QtBase, QtSvg and QtImageFormats, with their 50 referenced license files. This conservatively includes optional platform, test and build components. |
-| `QtForPython-LICENSE-LGPL-3.0-only.txt`, `QtForPython-LICENSE-GPL-2.0-only.txt`, `QtForPython-LICENSE-GPL-3.0-only.txt` | Verbatim open-source license alternatives from the verified Qt for Python 6.12.0 source archive's `LICENSES/` directory; apply to the PySide6 and Shiboken wheels as their metadata states. |
+| `Qt-6.12.1-NOTICES.txt` | 95 source attribution records from QtBase, QtSvg and QtImageFormats, with their 53 referenced license files. This conservatively includes optional platform, test and build components. |
+| `QtForPython-LICENSE-LGPL-3.0-only.txt`, `QtForPython-LICENSE-GPL-2.0-only.txt`, `QtForPython-LICENSE-GPL-3.0-only.txt` | Verbatim open-source license alternatives from the verified Qt for Python 6.12.1 source archive's `LICENSES/` directory; apply to the PySide6 and Shiboken wheels as their metadata states. |
 
 The upstream archives used for these notices are:
 
@@ -30,8 +30,8 @@ The upstream archives used for these notices are:
 | [MinGW-w64 12.0.0 source](https://deb.debian.org/debian/pool/main/m/mingw-w64/mingw-w64_12.0.0.orig.tar.bz2) | `cc41898aac4b6e8dd5cffd7331b9d9515b912df4420a3a612b5ea2955bbeed2f` |
 | [MinGW-w64 12.0.0-5 Debian package source](https://deb.debian.org/debian/pool/main/m/mingw-w64/mingw-w64_12.0.0-5.debian.tar.xz) | `27513ca9c5730bc58eadda089022979b40fa1a5c05893ca3e339345d8c832dba` |
 | [GNU libiconv 1.14](https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.14.tar.gz) | `72b24ded17d687193c3366d0ebe7cde1e6b18f0df8c55438ac95be39e8a30613` |
-| [Qt 6.12.0](https://download.qt.io/official_releases/qt/6.12/6.12.0/single/qt-everywhere-src-6.12.0.tar.xz) | `98ff4f44bac6ec3e1e62ee2a4316ae0e3d15badb015d753cc0268a20db52f165` |
-| [Qt for Python 6.12.0](https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.0-src/pyside-setup-everywhere-src-6.12.0.tar.xz) | `099c1a597cf33c1b000e11cf68a0b82d216fb802bf81726efc720394f10c7751` |
+| [Qt 6.12.1](https://download.qt.io/official_releases/qt/6.12/6.12.1/single/qt-everywhere-src-6.12.1.tar.xz) | `cedb7a6dd4aec5d1c9d03df46028a523c9a274869528a6f3041667f47d14966f` |
+| [Qt for Python 6.12.1](https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/pyside-setup-everywhere-src-6.12.1.tar.xz) | `0aa1cc6fccad1a3d326c01a793597d2c7cc9c81a9da2c2dd37e5d0bab04f2300` |
 
 The GCC notices come from `COPYING3` and `COPYING.RUNTIME` at
 [the GCC 14.2.0 source commit](https://gcc.gnu.org/git/?p=gcc.git;a=tree;h=04696df09633baf97cdbbdd6e9929b9d472161d3).
