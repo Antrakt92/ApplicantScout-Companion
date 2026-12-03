@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 import applicant_scout.overlay as overlay_mod
+import applicant_scout.overlay_rows as overlay_rows_mod
 import applicant_scout.scoring as scoring_mod
 from applicant_scout.compatibility import MINIMUM_ADDON_VERSION
 from applicant_scout.constants import CURRENT_RAID_ENCOUNTERS, percentile_colour
@@ -7861,7 +7862,7 @@ def test_refresh_table_builds_group_markers_once(qtbot, tmp_path, monkeypatch):
     state.add_or_update(_app(applicant_id="20:1", name="Healer-Realm", role="HEALER"))
     window = OverlayWindow(state, client, cache, tmp_path)
     qtbot.addWidget(window)
-    original = overlay_mod._build_group_markers
+    original = overlay_rows_mod.build_group_markers
     calls = 0
 
     def counted_build_group_markers(*args, **kwargs):
@@ -7869,7 +7870,7 @@ def test_refresh_table_builds_group_markers_once(qtbot, tmp_path, monkeypatch):
         calls += 1
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(overlay_mod, "_build_group_markers", counted_build_group_markers)
+    monkeypatch.setattr(overlay_rows_mod, "build_group_markers", counted_build_group_markers)
 
     try:
         window._refresh_table()

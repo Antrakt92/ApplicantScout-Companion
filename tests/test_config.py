@@ -49,6 +49,16 @@ from applicant_scout.metric_preferences import MetricPreferences
 from support.snapshot_builders import _live_roster_member, _live_snapshot
 
 
+def _apply_settings_change(*, cfg, values, apply_credentials, **runtime):
+    """Run the production prepare and commit phases synchronously in tests."""
+    prepared = main_mod._prepare_settings_apply(
+        cfg=cfg, values=values, apply_credentials=apply_credentials,
+    )
+    return main_mod._commit_settings_apply(
+        main_mod.SettingsApplyCtx(prepared=prepared, values=values, **runtime)
+    )
+
+
 class FakeSignal:
     def __init__(self) -> None:
         self._callbacks: list[Callable[..., object]] = []
@@ -2022,7 +2032,7 @@ def test_settings_change_rolls_back_config_when_screenshot_runtime_fails(
     )
 
     with pytest.raises(RuntimeError, match="watch failed"):
-        main_mod._apply_settings_change(
+        _apply_settings_change(
             app=object(),
             cfg=cfg,
             values=values,
@@ -2140,7 +2150,7 @@ def test_settings_change_keeps_committed_watcher_when_rio_preload_fails(
         lambda _snapshot: calls.append("rollback-old"),
     )
 
-    result = main_mod._apply_settings_change(
+    result = _apply_settings_change(
         app=object(),
         cfg=cfg,
         values=values,
@@ -2202,7 +2212,7 @@ def test_settings_change_keeps_running_watcher_for_equivalent_screenshot_path(
 
     monkeypatch.setattr(main_mod, "_replace_screenshots_runtime", replace_watcher)
     monkeypatch.setattr(main_mod, "_persist_settings_values", lambda *_args, **_kwargs: None)
-    result = main_mod._apply_settings_change(
+    result = _apply_settings_change(
         app=object(),
         cfg=cfg,
         values=values,
@@ -2268,7 +2278,7 @@ def test_settings_change_rolls_back_config_when_wow_sync_runtime_fails(
     )
 
     with pytest.raises(RuntimeError, match="shortcut failed"):
-        main_mod._apply_settings_change(
+        _apply_settings_change(
             app=object(),
             cfg=cfg,
             values=values,
@@ -2388,7 +2398,7 @@ def test_settings_change_failure_restores_exact_persisted_config_without_env_lea
         expected_error = "shortcut failed"
 
     with pytest.raises(RuntimeError, match=expected_error):
-        main_mod._apply_settings_change(
+        _apply_settings_change(
             app=object(),
             cfg=cfg,
             values=values,
@@ -2461,7 +2471,7 @@ def test_settings_change_derives_screenshots_before_wow_sync_runtime(
     )
 
     with pytest.raises(ConfigError, match="screenshots invalid"):
-        main_mod._apply_settings_change(
+        _apply_settings_change(
             app=object(),
             cfg=cfg,
             values=values,
@@ -2517,7 +2527,7 @@ def test_validated_settings_promotion_marks_new_active_auth_ready(
     monkeypatch.setattr(main_mod, "WCLAuth", lambda *_args, **_kwargs: new_auth)
     monkeypatch.setattr(main_mod, "_persist_settings_values", lambda *_a, **_k: None)
 
-    result = main_mod._apply_settings_change(
+    result = _apply_settings_change(
         app=object(),
         cfg=cfg,
         values=values,
@@ -2563,7 +2573,7 @@ def test_validated_same_active_credentials_repair_auth_status(
     marked: list[str] = []
     monkeypatch.setattr(main_mod, "_persist_settings_values", lambda *_a, **_k: None)
 
-    main_mod._apply_settings_change(
+    _apply_settings_change(
         app=object(),
         cfg=cfg,
         values=values,
@@ -2621,7 +2631,7 @@ def test_env_overridden_validated_draft_does_not_replace_active_auth_status(
     monkeypatch.setenv("WCL_CLIENT_SECRET", cfg.wcl_client_secret)
     monkeypatch.setattr(main_mod, "_persist_settings_values", lambda *_a, **_k: None)
 
-    result = main_mod._apply_settings_change(
+    result = _apply_settings_change(
         app=object(),
         cfg=cfg,
         values=values,
@@ -2703,7 +2713,7 @@ def test_settings_apply_respects_process_env_overrides_for_runtime(
         lambda *_args, **_kwargs: calls.append("wow-sync"),
     )
 
-    result = main_mod._apply_settings_change(
+    result = _apply_settings_change(
         app=object(),
         cfg=cfg,
         values=values,
@@ -2783,7 +2793,7 @@ def test_settings_change_reuses_prevalidated_path_without_sync_probe(
         ),
     )
 
-    result = main_mod._apply_settings_change(
+    result = _apply_settings_change(
         app=object(),
         cfg=cfg,
         values=values,
@@ -2837,7 +2847,7 @@ def test_settings_change_retries_same_path_when_watcher_is_missing(
         lambda _watcher, path, *_args, **_kwargs: calls.append(path) or replacement,
     )
 
-    result = main_mod._apply_settings_change(
+    result = _apply_settings_change(
         app=object(),
         cfg=cfg,
         values=values,
@@ -5764,7 +5774,7 @@ def test_settings_change_applies_wow_sync_runtime_without_startup_shortcut_on_ca
         lambda *_args, **_kwargs: calls.append("timer-start") or timer,
     )
 
-    result = main_mod._apply_settings_change(
+    result = _apply_settings_change(
         app=object(),
         cfg=cfg,
         values=values,
@@ -5838,7 +5848,7 @@ def test_settings_change_disable_wow_sync_keeps_saved_config_when_helper_stop_fa
     )
     caplog.set_level(logging.WARNING, logger="applicant_scout")
 
-    result = main_mod._apply_settings_change(
+    result = _apply_settings_change(
         app=object(),
         cfg=cfg,
         values=values,
@@ -5902,7 +5912,7 @@ def test_settings_change_keeps_active_wow_timer_when_screenshot_replacement_fail
     monkeypatch.setattr(main_mod, "_start_wow_lifecycle_timer", lambda *_args, **_kwargs: main_mod.QTimer())
 
     def apply():
-        return main_mod._apply_settings_change(
+        return _apply_settings_change(
             app=qapp,
             cfg=cfg,
             values=values,

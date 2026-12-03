@@ -5056,57 +5056,6 @@ def _commit_settings_apply(ctx: SettingsApplyCtx) -> _SettingsApplyResult:
     )
 
 
-def _apply_settings_change(
-    *,
-    app: QApplication,
-    cfg: Config,
-    values,
-    apply_credentials: bool,
-    auth,
-    wcl_client,
-    region_runtime: _WCLRegionRuntime,
-    window,
-    watcher,
-    current_screenshots_dir: Path,
-    machine,
-    decode_failed_callback: Callable[[str, str], None],
-    signal_gate: _WatcherSignalGate,
-    wow_exit_timer,
-    quit_app: Callable[[], None],
-    can_quit: Callable[[], bool],
-    prepare_quit: Callable[[], bool] | None = None,
-    live_snapshot_cache_writer: LiveSnapshotCacheWriter | None = None,
-) -> _SettingsApplyResult:
-    """Synchronous prepare + commit. Tests and simple callers use this; the
-    live settings pipeline runs the same phases across worker/GUI (H3)."""
-    prepared = _prepare_settings_apply(
-        cfg=cfg,
-        values=values,
-        apply_credentials=apply_credentials,
-    )
-    return _commit_settings_apply(
-        SettingsApplyCtx(
-            app=app,
-            prepared=prepared,
-            values=values,
-            auth=auth,
-            wcl_client=wcl_client,
-            region_runtime=region_runtime,
-            window=window,
-            watcher=watcher,
-            current_screenshots_dir=current_screenshots_dir,
-            machine=machine,
-            decode_failed_callback=decode_failed_callback,
-            signal_gate=signal_gate,
-            wow_exit_timer=wow_exit_timer,
-            quit_app=quit_app,
-            can_quit=can_quit,
-            prepare_quit=prepare_quit,
-            live_snapshot_cache_writer=live_snapshot_cache_writer,
-        )
-    )
-
-
 def _run_first_run_settings(
     cfg: Config,
     *,

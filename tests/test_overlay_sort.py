@@ -12,12 +12,12 @@ import pytest
 
 from applicant_scout import scoring
 from applicant_scout.constants import group_id_colour
-from applicant_scout.overlay import (
+from applicant_scout.overlay_rows import (
     _SUNK_STATES,
-    _build_group_markers,
-    _split_composite,
+    build_group_markers,
+    sort_applicants_grouped_with_package_fits,
+    split_composite,
 )
-from applicant_scout.overlay_rows import sort_applicants_grouped_with_package_fits
 from applicant_scout.state import Applicant, Listing
 
 
@@ -81,7 +81,7 @@ def _app(
 
 
 def test_build_group_markers_adds_caps_for_visible_groups():
-    markers = _build_group_markers(
+    markers = build_group_markers(
         [
             (0, "10:1"),
             (1, "10:2"),
@@ -109,32 +109,32 @@ def test_build_group_markers_adds_caps_for_visible_groups():
     assert markers[6].last_visible
 
 
-# ─── _split_composite ───────────────────────────────────────────────────────
+# ─── split_composite ───────────────────────────────────────────────────────
 
 
 def test_split_composite_normal():
-    assert _split_composite("42:1") == ("42", 1)
-    assert _split_composite("99:5") == ("99", 5)
+    assert split_composite("42:1") == ("42", 1)
+    assert split_composite("99:5") == ("99", 5)
 
 
 def test_split_composite_missing_colon_defaults_to_one():
     """Defensive: pre-v2 ids without ':m' suffix should fall back to member 1.
     Current code never produces such ids; the fallback keeps the helper total."""
-    assert _split_composite("42") == ("42", 1)
+    assert split_composite("42") == ("42", 1)
 
 
 def test_split_composite_malformed_member_idx():
-    assert _split_composite("42:bogus") == ("42", 1)
+    assert split_composite("42:bogus") == ("42", 1)
 
 
 def test_split_composite_empty_member_idx():
     """Trailing colon with no member_idx number."""
-    assert _split_composite("42:") == ("42", 1)
+    assert split_composite("42:") == ("42", 1)
 
 
 def test_split_composite_empty_input():
     """Empty composite id (defensive — should never happen but no raise)."""
-    assert _split_composite("") == ("", 1)
+    assert split_composite("") == ("", 1)
 
 
 # ─── _SUNK_STATES sentinel ──────────────────────────────────────────────────
@@ -1042,7 +1042,7 @@ def test_mplus_unknown_key_group_uses_weakest_member_headline():
 
 # An explicit parse-column sort ranks the percentile the table displays.
 def sort_parse_column(applicants, listing):
-    rows = sorted(applicants, key=lambda app: _split_composite(app.applicant_id))
+    rows = sorted(applicants, key=lambda app: split_composite(app.applicant_id))
     from applicant_scout.overlay_rows import sort_rows_by_value
     return sort_rows_by_value(
         rows, value_for=lambda app: scoring.listing_parse_percentile(app, listing),

@@ -1136,39 +1136,6 @@ def _render_tooltip(parent_widget, tip: str, global_pos) -> bool:
 # here so the delegate (next class down) can stay focused on paint.
 
 
-# Fetch states that count as terminal-bad (used as a sort tiebreak so
-# unfetchable applicants sink within their RIO bucket). Module-level frozenset
-# so the pure sort fn can see it without rebuilding per state change.
-_SUNK_STATES = _overlay_rows._SUNK_STATES
-_PROVISIONAL_STATES = _overlay_rows._PROVISIONAL_STATES
-
-
-def _split_composite(composite_id: str) -> tuple[str, int]:
-    return _overlay_rows.split_composite(composite_id)
-
-
-def _application_count(applicant_ids: Iterable[str]) -> int:
-    return _overlay_rows.application_count(applicant_ids)
-
-
-def sort_roster_members(members: Iterable[Applicant]) -> list[Applicant]:
-    return _overlay_rows.sort_roster_members(members)
-
-
-def _freeze_render_value(value):
-    return _overlay_rows.freeze_render_value(value)
-
-
-def _listing_render_key(listing: Listing | None) -> object:
-    return _overlay_rows.listing_render_key(listing)
-
-
-def _build_group_markers(
-    visible_id_by_row: Iterable[tuple[int, str]],
-) -> dict[int, _GroupMarker]:
-    return _overlay_rows.build_group_markers(visible_id_by_row)
-
-
 def _minimum_window_width_for_metrics(
     metric_preferences: MetricPreferences,
     *,
@@ -4053,7 +4020,7 @@ class OverlayWindow(QMainWindow):
         super().__init__()
 
         self._state = state
-        self._observed_listing_key = _listing_render_key(state.listing)
+        self._observed_listing_key = _overlay_rows.listing_render_key(state.listing)
         self.usage_activity: UsageActivity | None = None
         self._wcl_client = wcl_client
         self._cache = cache
@@ -5329,7 +5296,7 @@ class OverlayWindow(QMainWindow):
                 # per-refresh candidate dict (precomputed in _refresh_table
                 # when FIT is visible or sorted). Lazy fallback keeps direct
                 # callers correct when the dict was not prefilled.
-                raw_aid, _ = _split_composite(applicant.applicant_id)
+                raw_aid, _ = _overlay_rows.split_composite(applicant.applicant_id)
                 package = package_fits.get(raw_aid)
                 if package is not None and package.display:
                     return package.score if package.is_complete else None
@@ -5580,7 +5547,7 @@ class OverlayWindow(QMainWindow):
 
     def on_listing_changed(self) -> None:
         listing = self._state.listing
-        listing_key = _listing_render_key(listing)
+        listing_key = _overlay_rows.listing_render_key(listing)
         listing_changed = listing_key != self._observed_listing_key
         self._observed_listing_key = listing_key
         if self._party_roster_is_raid() and self._party_raid_difficulty_id() == 0:
@@ -6431,7 +6398,7 @@ class OverlayWindow(QMainWindow):
             self._panel.setPlaceholder()
             self._panel_render_key = render_key
             return
-        raw_aid, _ = _split_composite(applicant.applicant_id)
+        raw_aid, _ = _overlay_rows.split_composite(applicant.applicant_id)
         listing = self._effective_listing()
         package = (
             self._package_fit_by_raw.get(raw_aid)
@@ -6458,13 +6425,13 @@ class OverlayWindow(QMainWindow):
             else _overlay_rows.rendered_applicant_key(applicant),
             self._refresh_render_keys.listing()
             if self._refresh_render_keys is not None
-            else _listing_render_key(listing),
+            else _overlay_rows.listing_render_key(listing),
             self._refresh_render_keys.package(package)
             if self._refresh_render_keys is not None
-            else _freeze_render_value(package),
+            else _overlay_rows.freeze_render_value(package),
             visible_id == self._pinned_id,
-            _freeze_render_value(raid_detail_status),
-            _freeze_render_value(applicant.raid_boss_parses),
+            _overlay_rows.freeze_render_value(raid_detail_status),
+            _overlay_rows.freeze_render_value(applicant.raid_boss_parses),
             wcl_retry_available,
             self._metric_preferences.cache_key(),
         )
@@ -7038,20 +7005,20 @@ class OverlayWindow(QMainWindow):
         *,
         listing_key: object = None,
     ) -> tuple:
-        raw_aid, _ = _split_composite(applicant.applicant_id)
+        raw_aid, _ = _overlay_rows.split_composite(applicant.applicant_id)
         return (
             self._active_tab,
             self._refresh_render_keys.applicant(applicant)
             if self._refresh_render_keys is not None
             else _overlay_rows.rendered_applicant_key(applicant),
-            listing_key if listing_key is not None else _listing_render_key(listing),
+            listing_key if listing_key is not None else _overlay_rows.listing_render_key(listing),
             self._metric_preferences.cache_key(),
             self._manual_target_key,
             self._group_size_by_raw.get(raw_aid, 1),
             self._group_ready_by_raw.get(raw_aid, False),
             self._refresh_render_keys.package(self._package_fit_by_raw.get(raw_aid))
             if self._refresh_render_keys is not None
-            else _freeze_render_value(self._package_fit_by_raw.get(raw_aid)),
+            else _overlay_rows.freeze_render_value(self._package_fit_by_raw.get(raw_aid)),
         )
 
     def _reuse_cell_item(self, row: int, col: int, text: str) -> QTableWidgetItem:
@@ -7193,7 +7160,7 @@ class OverlayWindow(QMainWindow):
         )
         active_rows = self._active_row_map()
         self._tab_bar.set_counts(
-            applicants=_application_count(self._state.applicants),
+            applicants=_overlay_rows.application_count(self._state.applicants),
             party=len(self._state.party_members),
         )
 
@@ -7203,7 +7170,7 @@ class OverlayWindow(QMainWindow):
         listing_key = (
             self._refresh_render_keys.listing()
             if self._refresh_render_keys is not None
-            else _listing_render_key(listing)
+            else _overlay_rows.listing_render_key(listing)
         )
         # P2: sorting/grouping/fit-prefetch live in overlay_table; the window
         # keeps row-identity diffing, item lifetime, and hover/pin/filter sync.
@@ -7370,12 +7337,12 @@ class OverlayWindow(QMainWindow):
         raw_ids: set[str] = set()
         if not self._is_filter_active():
             for applicant_id in self._state.applicants:
-                raw_aid, _ = _split_composite(applicant_id)
+                raw_aid, _ = _overlay_rows.split_composite(applicant_id)
                 raw_ids.add(raw_aid)
             return raw_ids
         for applicant in self._state.applicants.values():
             if applicant.role in self._role_filter:
-                raw_aid, _ = _split_composite(applicant.applicant_id)
+                raw_aid, _ = _overlay_rows.split_composite(applicant.applicant_id)
                 raw_ids.add(raw_aid)
         return raw_ids
 
@@ -7393,7 +7360,7 @@ class OverlayWindow(QMainWindow):
             if self._active_tab == "party":
                 is_visible = (not is_active) or applicant.role in self._role_filter
             else:
-                raw_aid, _ = _split_composite(applicant_id)
+                raw_aid, _ = _overlay_rows.split_composite(applicant_id)
                 is_visible = (not is_active) or raw_aid in visible_raw_ids
             self._table.setRowHidden(row, not is_visible)
             if is_visible:
@@ -7404,8 +7371,8 @@ class OverlayWindow(QMainWindow):
             self._role_filter_bar.set_status(
                 len(visible_raw_ids)
                 if is_active
-                else _application_count(self._id_by_row),
-                _application_count(self._id_by_row),
+                else _overlay_rows.application_count(self._id_by_row),
+                _overlay_rows.application_count(self._id_by_row),
             )
         else:
             self._role_filter_bar.set_status(visible_count, len(self._id_by_row))
@@ -7413,7 +7380,7 @@ class OverlayWindow(QMainWindow):
         # Rebuild applicant group markers from visible-only rows so filtered
         # views keep the bracket shape aligned to what is actually on screen.
         if self._active_tab == "applicants":
-            self._delegate.set_group_markers(_build_group_markers(visible_id_by_row))
+            self._delegate.set_group_markers(_overlay_rows.build_group_markers(visible_id_by_row))
         else:
             self._delegate.set_group_markers({})
         self._clear_hidden_hover_and_pin()
@@ -8780,8 +8747,8 @@ class OverlayWindow(QMainWindow):
             )
         return (
             self._active_tab,
-            _listing_render_key(listing),
-            _listing_render_key(self._last_raid_listing),
+            _overlay_rows.listing_render_key(listing),
+            _overlay_rows.listing_render_key(self._last_raid_listing),
             roles,
             self._manual_target_key,
             self._can_apply_manual_target_key(),
@@ -8794,7 +8761,7 @@ class OverlayWindow(QMainWindow):
             return
         self._title_cache_key = cache_key
         self._tab_bar.set_counts(
-            applicants=_application_count(self._state.applicants),
+            applicants=_overlay_rows.application_count(self._state.applicants),
             party=len(self._state.party_members),
         )
         self._sync_target_key_control()
@@ -8834,7 +8801,7 @@ class OverlayWindow(QMainWindow):
             self._title_bar.setTitleContext(title, _format_listing_tooltip(listing))
             return
         listing = self._effective_listing()
-        n = _application_count(self._state.applicants)
+        n = _overlay_rows.application_count(self._state.applicants)
         # Filter-aware count: show (visible / total) when filter actually
         # hides applications; plain (total) otherwise. Single helper avoids the
         # ambiguity of "(20)" when 15 are hidden.
