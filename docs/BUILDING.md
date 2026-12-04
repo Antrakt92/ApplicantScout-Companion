@@ -8,9 +8,10 @@ Run commands from the repository root.
 .\scripts\build-windows.ps1
 ```
 
-Installer builds require **Inno Setup 6.7.1 exactly**, installed with its normal
+Installer builds require **Inno Setup 7.1.1 exactly**, installed with its normal
 installer in a supported user or Program Files directory. CI uses
-`choco install innosetup --version=6.7.1 -y --no-progress`. The build verifies the
+`.\scripts\install-inno-setup.ps1` to install the SHA-256-pinned, signed x64
+release directly from its publisher. The build verifies the
 registered version, compiler signatures and a pinned preprocessor file.
 Putting an arbitrary `iscc.exe` on PATH is insufficient. The current version and
 checks live in `scripts/build-windows.ps1::Find-InnoSetupCompiler`.

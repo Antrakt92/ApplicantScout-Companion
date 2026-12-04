@@ -34,7 +34,9 @@ $UsageTask = [regex]::Match($Source, '(?m)^Name: "usage";[^\r\n]*')
 if (-not $Procedure.Success -or -not $UsageTask.Success) {
     throw 'Cannot extract the actual installer usage procedure/task.'
 }
-$GateRoot = Join-Path $RepoRoot ('.pytest_cache/installer-usage-' + [guid]::NewGuid())
+# Keep the native fixture outside the checkout so RedirectionGuard also works
+# when the repository is opened through a junction.
+$GateRoot = Join-Path ([IO.Path]::GetTempPath()) ('apscout-installer-usage-' + [guid]::NewGuid())
 [IO.Directory]::CreateDirectory($GateRoot) | Out-Null
 $ConfigDir = Join-Path $GateRoot 'config'
 $HarnessPath = Join-Path $GateRoot 'usage-choice.iss'

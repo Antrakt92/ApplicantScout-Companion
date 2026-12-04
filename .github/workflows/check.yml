@@ -90,7 +90,13 @@ jobs:
 
       - name: Install Windows packaging tools
         shell: pwsh
-        run: choco install innosetup --version=6.7.1 -y --no-progress
+        working-directory: ApplicantScout-Companion
+        run: .\scripts\install-inno-setup.ps1
+
+      - name: Verify native installer preferences
+        shell: pwsh
+        working-directory: ApplicantScout-Companion
+        run: .\scripts\check-installer-usage-choice.ps1
 
       - name: Build unsigned Windows artifacts
         shell: pwsh

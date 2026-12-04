@@ -544,7 +544,7 @@ VSVersionInfo(
 }
 
 function Get-InnoSetupRegistrations {
-    $Subkey = "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1"
+    $Subkey = "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 7_is1"
     foreach ($Hive in @(
         [Microsoft.Win32.RegistryHive]::CurrentUser,
         [Microsoft.Win32.RegistryHive]::LocalMachine
@@ -654,30 +654,30 @@ function Remove-PortableStage {
 }
 
 function Find-InnoSetupCompiler {
-    $ExpectedVersion = "6.7.1"
-    # Pinned from Files/ISPPBuiltins.iss at the official is-6_7_1 source tag
-    # (commit cfdf48923178df4b4f040e038b423aa555a61ffc), after normalizing newlines.
+    $ExpectedVersion = "7.1.1"
+    # Pinned from Files/ISPPBuiltins.iss at the official is-7_1_1 source tag
+    # (commit 2527da77ff7983514f535d19391a748c5d898336), after normalizing newlines.
     # Unlike compiler DLLs, this preprocessor input is not covered by Inno's
     # own .issig verification and can change how the version gate is evaluated.
-    $ExpectedBuiltinsSHA256 = "2557F3716610DED2D5ADF61BFE6FF872992E1EEFC1AA2D130452AAD2CD31A554"
+    $ExpectedBuiltinsSHA256 = "25E1D7A18990452A50BD12BCFB61D706C99A3024B90DA8FAF3BC5B2FC7D932D9"
     $KnownLocations = @(
         [pscustomobject]@{
             Root = [System.Environment]::GetFolderPath(
                 [System.Environment+SpecialFolder]::LocalApplicationData
             )
-            Relative = "Programs\Inno Setup 6"
+            Relative = "Programs\Inno Setup 7"
         },
         [pscustomobject]@{
             Root = [System.Environment]::GetFolderPath(
                 [System.Environment+SpecialFolder]::ProgramFilesX86
             )
-            Relative = "Inno Setup 6"
+            Relative = "Inno Setup 7"
         },
         [pscustomobject]@{
             Root = [System.Environment]::GetFolderPath(
                 [System.Environment+SpecialFolder]::ProgramFiles
             )
-            Relative = "Inno Setup 6"
+            Relative = "Inno Setup 7"
         }
     ) | Where-Object { $_.Root }
     $Registrations = @(Get-InnoSetupRegistrations)
@@ -886,7 +886,7 @@ if (-not $SkipPortable) {
 if (-not $SkipInstaller) {
     $Iscc = Find-InnoSetupCompiler
     if (-not $Iscc) {
-        throw "Missing trusted Inno Setup compiler (officially signed Inno Setup 6.7.1 in a standard install directory), or rerun with -SkipInstaller for a portable ZIP only."
+        throw "Missing trusted Inno Setup compiler (officially signed Inno Setup 7.1.1 in a standard install directory), or rerun with -SkipInstaller for a portable ZIP only."
     }
     $PreviousInnoVersion = $env:APSCOUT_INNO_VERSION
     $PreviousInnoSourceDir = $env:APSCOUT_INNO_SOURCE_DIR

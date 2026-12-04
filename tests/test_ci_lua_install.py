@@ -49,7 +49,7 @@ def test_ci_lua_download_keeps_exact_payload_checksum(
     assert "--version=5.1.5" in lua_command
     assert f"--checksum64={LUA51_WIN64_SHA256}" in lua_command
     assert "--checksumtype64=sha256" in lua_command
-    assert ("choco install innosetup " in command) is installs_inno
+    assert (r".\scripts\install-inno-setup.ps1" in command) is installs_inno
     assert "if (-not [Environment]::Is64BitOperatingSystem) { throw" in command
     assert command.index("Is64BitOperatingSystem") < command.index("choco install")
     assert not re.search(r"--(?:allow-?empty|ignore-?checksums?)", command, re.I)
@@ -75,8 +75,16 @@ def test_ci_tool_failure_cannot_be_masked_by_next_install(
         + "\nWrite-Output 'INSTALL_STEP_REACHED_END'\n",
         encoding="utf-8",
     )
+    mock_inno = tmp_path / "scripts" / "install-inno-setup.ps1"
+    mock_inno.parent.mkdir()
+    mock_inno.write_text(
+        "Write-Output 'MOCK_INNO'\n"
+        + ("throw 'Mock Inno setup failed'\n" if failed_package == "innosetup" else ""),
+        encoding="utf-8",
+    )
     result = subprocess.run(
         [shell, "-NoProfile", "-NonInteractive", "-File", str(script)],
+        cwd=tmp_path,
         capture_output=True,
         text=True,
         timeout=30,
@@ -88,6 +96,6 @@ def test_ci_tool_failure_cannot_be_masked_by_next_install(
     assert (result.returncode != 0) is expected_failure, result.stdout + result.stderr
     assert ("INSTALL_STEP_REACHED_END" in result.stdout) is not expected_failure
     if failed_package == "lua51":
-        assert "MOCK_CHOCO:innosetup" not in result.stdout
+        assert "MOCK_INNO" not in result.stdout
     elif installs_inno:
-        assert "MOCK_CHOCO:innosetup" in result.stdout
+        assert "MOCK_INNO" in result.stdout

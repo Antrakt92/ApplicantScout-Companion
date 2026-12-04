@@ -3,8 +3,8 @@
 #define EnvVersion GetEnv("APSCOUT_INNO_VERSION")
 #define EnvSourceDir GetEnv("APSCOUT_INNO_SOURCE_DIR")
 #define EnvIcon GetEnv("APSCOUT_INNO_ICON")
-#if Ver != EncodeVer(6, 7, 1, 0)
-#error "ApplicantScout release installers require Inno Setup 6.7.1 exactly."
+#if Ver != EncodeVer(7, 1, 1, 0)
+#error "ApplicantScout release installers require Inno Setup 7.1.1 exactly."
 #endif
 #if EnvVersion == ""
 #error "Missing APSCOUT_INNO_VERSION. Run scripts\\build-windows.ps1 instead of invoking iscc directly."

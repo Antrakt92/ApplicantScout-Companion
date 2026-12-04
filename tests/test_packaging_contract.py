@@ -27,7 +27,6 @@ _CHOCO_INSTALL_LINE_RE = re.compile(
 )
 _RELEASE_TOOL_PACKAGES = {
     "lua51": "5.1.5",
-    "innosetup": "6.7.1",
 }
 
 
@@ -469,7 +468,7 @@ def test_build_script_checks_native_command_exit_codes_and_restores_inno_env():
     assert "ISCmplr.dll.issig" in script
     assert "ISPP.dll.issig" in script
     assert "Get-NormalizedUtf8SHA256" in script
-    assert "2557F3716610DED2D5ADF61BFE6FF872992E1EEFC1AA2D130452AAD2CD31A554" in script
+    assert "25E1D7A18990452A50BD12BCFB61D706C99A3024B90DA8FAF3BC5B2FC7D932D9" in script
     assert 'Get-Command "iscc.exe"' not in script
     assert "Get-AuthenticodeSignature" in script
     assert "Pyrsys B\\.V\\." in script
@@ -477,8 +476,8 @@ def test_build_script_checks_native_command_exit_codes_and_restores_inno_env():
     assert "APSCOUT_INNO_VERSION" in script
     assert "APSCOUT_INNO_SOURCE_DIR" in script
     inno_script = _read_repo_text("packaging/inno/ApplicantScoutCompanion.iss")
-    assert "#if Ver != EncodeVer(6, 7, 1, 0)" in inno_script
-    assert "require Inno Setup 6.7.1 exactly" in inno_script
+    assert "#if Ver != EncodeVer(7, 1, 1, 0)" in inno_script
+    assert "require Inno Setup 7.1.1 exactly" in inno_script
 
 
 def test_check_script_checks_native_command_exit_codes():
@@ -1849,7 +1848,7 @@ def test_release_workflow_runs_existing_gates_before_verified_draft():
         in build
     )
     assert "choco install lua51 --version=5.1.5" in build
-    assert "choco install innosetup --version=6.7.1" in build
+    assert r".\scripts\install-inno-setup.ps1" in build
     assert "repository: Antrakt92/ApplicantScout-Addon" in build
     assert "id: paired-addon" in build
     assert "-PairedAddonRefOutputPath $env:GITHUB_OUTPUT" in build
@@ -3245,11 +3244,14 @@ def test_check_workflow_runs_non_release_companion_and_addon_gates():
     assert 'check-release-version.ps1 -Tag "v$Version" -RequireAssets' in package
     assert "APSCOUT_SIGNING_" not in package
     assert "upload-artifact" not in package
-    assert "choco install innosetup --version=6.7.1 -y --no-progress" in package
+    assert r".\scripts\install-inno-setup.ps1" in package
+    native_installer = _step_block(package, "Verify native installer preferences")
+    assert r".\scripts\check-installer-usage-choice.ps1" in native_installer
     _assert_order(
         package,
         "Install release dependencies",
         "Install Windows packaging tools",
+        "Verify native installer preferences",
         "Build unsigned Windows artifacts",
         "Validate Windows artifacts",
     )
@@ -3270,8 +3272,14 @@ def test_check_workflow_pins_external_actions_to_commit_shas():
             f"{action} must be pinned to a full commit SHA"
         )
 
-    install_args = _release_tool_install_args(workflow)
-    assert install_args["innosetup"] == [" --version=6.7.1 -y --no-progress"]
+    assert set(_release_tool_install_args(workflow)) == {"lua51"}
+    assert not any(
+        package.lower() == "innosetup"
+        for package, _ in _CHOCO_INSTALL_LINE_RE.findall(workflow)
+    )
+    inno_installer = _read_repo_text("scripts/install-inno-setup.ps1")
+    assert "/is-7_1_1/innosetup-7.1.1-x64.exe" in inno_installer
+    _assert_order(inno_installer, "Invoke-WebRequest", "Get-FileHash", "Get-AuthenticodeSignature", "Start-Process")
 
 
 def test_windows_vs2026_canary_runs_both_package_paths_without_publishing():
@@ -3314,7 +3322,7 @@ def test_windows_vs2026_canary_runs_both_package_paths_without_publishing():
         in canary
     )
     assert "choco install lua51 --version=5.1.5 -y --no-progress" in canary
-    assert "choco install innosetup --version=6.7.1 -y --no-progress" in canary
+    assert r".\scripts\install-inno-setup.ps1" in canary
     check_step = _step_block(canary, "Check companion and addon contracts")
     addon_package_step = _step_block(canary, "Build addon development package")
     companion_build_step = _step_block(canary, "Build unsigned companion artifacts")
