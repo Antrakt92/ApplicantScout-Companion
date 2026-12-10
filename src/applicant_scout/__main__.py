@@ -5851,7 +5851,6 @@ def main(argv: list[str] | None = None) -> int:
         _check_updates_with_handoff = _quit_pipeline.__dict__[  # type: ignore[attr-defined]
             "check_updates_with_handoff"
         ]
-        _flush_before_quit = _quit_pipeline.flush
         _quit_application = _quit_pipeline.quit_app
         _can_quit_application = _quit_pipeline.can_quit
         _can_control_quit_application = _quit_pipeline.can_control_quit

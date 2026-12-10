@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 log = logging.getLogger("applicant_scout")
@@ -33,9 +33,6 @@ class AppRuntime:
     update_signals: Any
     show_settings_action: Any
     wow_sync_startup_configurator: Any
-    # Mutable holder for the async settings-download control; main swaps it
-    # via _set_update_in_progress, the quit pipeline only reads it.
-    active_update_control_holder: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
