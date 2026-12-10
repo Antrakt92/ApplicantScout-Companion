@@ -10748,6 +10748,51 @@ def test_update_handoff_recovery_recovers_when_installer_exits():
     assert _FakeTimer.instances[-1].stopped
 
 
+def test_update_handoff_keeps_waiting_after_transient_installer_poll_error():
+    _FakeTimer.instances.clear()
+    callbacks: list[tuple[str, bool]] = []
+    controller = _handoff_controller([0.0, 0.2], callbacks)
+    polls = iter([OSError("temporarily unable to poll installer"), 7])
+
+    def poll():
+        result = next(polls)
+        if isinstance(result, OSError):
+            raise result
+        return result
+
+    controller.arm(SimpleNamespace(poll=poll))
+    timer = _FakeTimer.instances[-1]
+    timer.timeout.emit()
+
+    assert callbacks == []
+    assert not timer.stopped
+
+    timer.timeout.emit()
+
+    assert len(callbacks) == 1
+    assert "failed (code 7)" in callbacks[0][0]
+    assert callbacks[0][1]
+    assert timer.stopped
+
+
+def test_update_handoff_times_out_without_retry_when_installer_status_is_unknown(caplog):
+    _FakeTimer.instances.clear()
+    callbacks: list[tuple[str, bool]] = []
+    controller = _handoff_controller([0.0, 0.5, 1.1], callbacks)
+
+    def poll():
+        raise OSError("temporarily unable to poll installer")
+
+    controller.arm(SimpleNamespace(poll=poll))
+    timer = _FakeTimer.instances[-1]
+    timer.timeout.emit()
+    timer.timeout.emit()
+
+    assert callbacks == [(main_mod.UPDATE_HANDOFF_TIMEOUT_MESSAGE, False)]
+    assert caplog.text.count("Could not poll update installer process") == 1
+    assert timer.stopped
+
+
 def test_update_handoff_recovery_times_out_running_installer_without_retry():
     _FakeTimer.instances.clear()
     callbacks: list[tuple[str, bool]] = []

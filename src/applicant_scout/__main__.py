@@ -2197,6 +2197,7 @@ class _UpdateHandoffRecoveryController:
         self._install_estimator: InstallProgressEstimator | None = None
         self._install_staging_dir: Path | None = None
         self._promotion_verifier: Callable[[], bool | None] | None = None
+        self._installer_poll_warning_reported = False
         self._progress_generation = 0
         # Retain ownership until even a retired native traversal finishes.
         self._progress_sample: _UpdateHandoffRecoveryController._ProgressSample | None = None
@@ -2241,6 +2242,7 @@ class _UpdateHandoffRecoveryController:
         self._installer_launch = None
         self._started_at = None
         self._promotion_verifier = None
+        self._installer_poll_warning_reported = False
         self._stop_install_progress()
 
     @staticmethod
@@ -2262,9 +2264,12 @@ class _UpdateHandoffRecoveryController:
             try:
                 exit_code = poll()
             except Exception as exc:  # noqa: BLE001
-                log.warning("Could not poll update installer process: %s", exc)
-                self._recover(UPDATE_HANDOFF_INSTALLER_EXITED_MESSAGE, True)
-                return
+                # An unreadable handle does not confirm the installer exited.
+                # Keep the same handoff bounded by the original deadline.
+                if not self._installer_poll_warning_reported:
+                    log.warning("Could not poll update installer process: %s", exc)
+                    self._installer_poll_warning_reported = True
+                exit_code = None
             if exit_code is not None:
                 if exit_code == 0:
                     if self._promotion_mismatch():
