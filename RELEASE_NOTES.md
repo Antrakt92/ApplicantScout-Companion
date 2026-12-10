@@ -1,5 +1,26 @@
 # ApplicantScout Companion Release Notes
 
+## 0.25.1 - 10-Dec-2026 — More reliable Mythic+ results and updates
+
+Paired release with ApplicantScout addon `0.14.13`.
+
+Supports Retail 12.1.7. The screenshot and QR format remains compatible with previous supported versions.
+
+### Fixed
+
+- Resolve conflicting records for the same dungeon and key before selecting a Mythic+ result. Keep the existing selection when two results have equal Fit.
+- Wait for a fresh QR snapshot before fetching Warcraft Logs for players restored from cache.
+- Discard stale screenshot-folder warnings after settings change and cancel pending window updates when the window closes.
+- Keep waiting if the installer's status is temporarily unavailable. Preserve the underlying update error when Windows blocks cleanup of a temporary download.
+
+### Windows packaging
+
+- Update the bundled `idna` dependency from 3.20 to 3.21. Update the Windows build tools to Inno Setup 7.1.1 and PyInstaller hooks 2026.11, and the development linter to Ruff 0.17.7.
+
+### Paired addon
+
+- Resume queued manual QR captures after a Mythic+ run, keep the QR frame steady while dragging, and continue raid inspections when a member doesn't respond. Auto Hi skips follower NPCs.
+
 ## 0.25.0 - 02-Dec-2026 — Party opens when you join
 
 Paired release with ApplicantScout addon `0.14.12`.
