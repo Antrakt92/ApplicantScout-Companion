@@ -4272,6 +4272,76 @@ def test_restored_snapshot_suppresses_wcl_fetch_until_fresh_decode(qtbot, tmp_pa
         client.close()
 
 
+@pytest.mark.parametrize("rebind_runtime", [False, True])
+def test_wcl_settings_changes_wait_for_each_restored_surface(qtbot, tmp_path, rebind_runtime):
+    client = WCLClient(WCLAuth("client", "secret", tmp_path))
+    cache = CharacterCache(tmp_path)
+    state = AppState()
+    applicant = _app(fetch_status="pending")
+    member = _member()
+    member.fetch_status = "pending"
+    state.add_or_update(applicant)
+    state.add_or_update_party_member(member)
+    window = OverlayWindow(state, client, cache, tmp_path)
+    qtbot.addWidget(window)
+    pool = _QueuedPool()
+    window._pool = pool
+
+    try:
+        window.note_restored_snapshot(
+            Snapshot(listing=None, version=None), saved_at=100.0, grace_seconds=30.0
+        )
+        if rebind_runtime:
+            window.bump_wcl_runtime_generation()
+        else:
+            window.apply_metric_preferences(MetricPreferences(mplus=True))
+
+        assert pool.tasks == []
+        assert applicant.fetch_status == member.fetch_status == "pending"
+
+        roster_only = Snapshot(listing=None, version=None, lfg_unavailable=True)
+        window.note_decode(roster_only)
+        window.note_snapshot_applied(roster_only)
+        assert [task._identity.row_source for task in pool.tasks] == ["party"]
+        assert applicant.fetch_status == "pending"
+
+        applicants_only = Snapshot(listing=None, version=None, roster_unavailable=True)
+        window.note_decode(applicants_only)
+        window.note_snapshot_applied(applicants_only)
+        assert [task._identity.row_source for task in pool.tasks] == ["party", "applicants"]
+    finally:
+        window._pool = None
+        client.close()
+
+
+def test_raid_details_do_not_queue_for_provisional_applicant(qtbot, tmp_path):
+    client = WCLClient(WCLAuth("client", "secret", tmp_path))
+    cache = CharacterCache(tmp_path)
+    state = AppState()
+    state.listing = _raid_listing()
+    applicant = _app(fetch_status="ready")
+    state.add_or_update(applicant)
+    window = OverlayWindow(state, client, cache, tmp_path)
+    qtbot.addWidget(window)
+    pool = _QueuedPool()
+    window._pool = pool
+    window._panel._set_detail_mode("raid")
+
+    try:
+        snapshot = Snapshot(listing=None, version=None)
+        window.note_restored_snapshot(snapshot, saved_at=100.0, grace_seconds=30.0)
+        assert not window._launch_raid_boss_fetch_if_needed(applicant)
+        assert pool.tasks == []
+
+        window.note_decode(snapshot)
+        window.note_snapshot_applied(snapshot)
+        assert window._launch_raid_boss_fetch_if_needed(applicant)
+        assert len(pool.tasks) == 1
+    finally:
+        window._pool = None
+        client.close()
+
+
 def test_restored_identical_full_snapshot_reconciles_pending_rows_once(
     qtbot, tmp_path
 ):

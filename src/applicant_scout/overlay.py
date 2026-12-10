@@ -6246,7 +6246,7 @@ class OverlayWindow(QMainWindow):
         return launched
 
     def _manual_wcl_retry_available(self, applicant: Applicant) -> bool:
-        if not self._metric_preferences.any_enabled:
+        if not self._metric_preferences.any_enabled or self._is_wcl_row_provisional(applicant):
             return False
         if (
             applicant.fetch_status != "error"
@@ -8025,6 +8025,8 @@ class OverlayWindow(QMainWindow):
     def _current_raid_boss_fetch_for(
         self, applicant: Applicant
     ) -> tuple[_FetchIdentity, str] | None:
+        if self._is_wcl_row_provisional(applicant):
+            return None
         listing = self._effective_listing()
         if detect_listing_context(listing) != CONTEXT_RAID:
             return None
@@ -8218,6 +8220,11 @@ class OverlayWindow(QMainWindow):
             return "party"
         return "applicants"
 
+    def _is_wcl_row_provisional(self, applicant: Applicant) -> bool:
+        if self._row_source_for(applicant) == "party":
+            return self._restored_roster_pending
+        return self._restored_applicants_pending
+
     def _row_for_fetch_identity(self, identity: _FetchIdentity) -> Applicant | None:
         if identity.row_source == "party":
             return self._state.party_members.get(identity.applicant_id)
@@ -8241,7 +8248,7 @@ class OverlayWindow(QMainWindow):
         return identity
 
     def _launch_fetch(self, applicant: Applicant) -> None:
-        if self._closed:
+        if self._closed or self._is_wcl_row_provisional(applicant):
             return
         if not self._metric_preferences.any_enabled:
             applicant.clear_wcl_data(fetch_status="ready")
