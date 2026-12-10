@@ -1075,6 +1075,17 @@ def test_settings_dialog_reopen_resumes_cancelled_path_validation(
     assert dialog.prepare_quit()
 
 
+def test_destroyed_settings_dialog_does_not_run_queued_screen_update(qtbot, tmp_path):
+    dialog = SettingsDialog(_cfg(tmp_path))
+
+    with qtbot.captureExceptions() as errors:
+        dialog._on_screen_topology_changed()
+        shiboken6.delete(dialog)
+        QApplication.processEvents()
+
+    assert errors == []
+
+
 def test_settings_dialog_destroy_cancels_active_path_probe(
     qtbot,
     tmp_path: Path,

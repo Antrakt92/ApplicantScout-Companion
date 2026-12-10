@@ -1492,7 +1492,7 @@ class SettingsDialog(QDialog):
 
     def _on_screen_topology_changed(self, _screen: object | None = None) -> None:
         # Defer until Qt has published the replacement screens/primary screen.
-        QTimer.singleShot(0, self._clamp_runtime_geometry)
+        QTimer.singleShot(0, self, self._clamp_runtime_geometry)
 
     def showEvent(self, event):  # type: ignore[override]
         self._clamp_runtime_geometry()
