@@ -1,11 +1,12 @@
 """Per-evaluation dungeon normalization preserves complete scoring results."""
 
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import pytest
 
 import applicant_scout.scoring as scoring
+from applicant_scout.wcl import CharacterCache, CharacterRanks, DungeonPerf, KeyBracketPerf
 from test_scoring import MPLUS_DUNGEONS, _app, _dungeon, _listing
 
 
@@ -167,3 +168,55 @@ def test_contextual_same_key_alias_resolves_conflicting_parses_conservatively():
 
     assert (row.key_level, row.best_percent) == (12, 20)
     assert scoring.candidate_fit(app, target).same_dungeon_wcl_best == 20
+
+
+@pytest.mark.parametrize("stronger_first", [False, True])
+def test_cached_dungeon_merges_conflicting_brackets_before_scoring(tmp_path, stronger_first):
+    brackets = [KeyBracketPerf(12, 20, 20, 3), KeyBracketPerf(12, 99, 99, 3)]
+    if stronger_first:
+        brackets.reverse()
+    ranks = replace(
+        CharacterRanks.empty(),
+        mplus_dps_breakdown=[DungeonPerf("Skyreach", 20, brackets=brackets)],
+    )
+    cache = CharacterCache(tmp_path)
+    assert cache.put("Tester", "realm", "EU", 63, ranks)
+    assert cache.flush()
+    reloaded = CharacterCache(tmp_path).get("Tester", "realm", "EU", 63)
+    assert reloaded is not None
+    app = _app(dps_breakdown=[asdict(row) for row in reloaded.mplus_dps_breakdown])
+    target = _listing(key_level=12)
+
+    [fit_row] = scoring.mplus_dungeon_fit_rows(app, target)
+    [display_row] = scoring.mplus_performance_rows(app, target)
+    assert fit_row.best_percent == display_row.best_percent == 20
+    assert scoring.candidate_fit(app, target).score == 20
+
+
+def test_non_selected_key_still_constrains_conflicting_dungeon_alias():
+    app = _app(dps_breakdown=[
+        _dungeon(" SKYREACH ", [(12, 20, 20, 3), (13, 55, 55, 3)]),
+        _dungeon("Skyreach", [(12, 99, 99, 3)]),
+    ])
+    target = _listing(key_level=12)
+
+    [row] = scoring.mplus_performance_rows(app, target)
+    assert (row.key_level, row.best_percent) == (13, 55)
+    assert scoring.candidate_fit(app, target).score == 62
+
+
+@pytest.mark.parametrize(("extra_bracket", "expected_key"), [
+    (None, 12),
+    ((11, 20, 20, 3), 12),
+    ((13, 93, 93, 3), 13),
+])
+def test_contextual_score_tie_preserves_source_bracket_priority(extra_bracket, expected_key):
+    evidence = [_dungeon("Skyreach", [(12, 100, 100, 3), (13, 93, 93, 3)])]
+    if extra_bracket is not None:
+        evidence.append(_dungeon("Skyreach", [extra_bracket]))
+    app = _app(dps_breakdown=evidence)
+    target = _listing(key_level=12)
+
+    [row] = scoring.mplus_performance_rows(app, target)
+    assert (row.key_level, row.score) == (expected_key, 100)
+    assert scoring.candidate_fit(app, target).same_dungeon_wcl_key == expected_key

@@ -337,19 +337,78 @@ def package_fit(applicants: Iterable[Applicant], listing: Listing | None) -> Pac
     )
 
 
+def _conservative_mplus_bracket_priority(
+    row: MPlusDungeonFit,
+) -> tuple[bool, float, float, int, float]:
+    return (
+        row.best_percent is None,
+        row.score,
+        row.best_percent if row.best_percent is not None else -1.0,
+        row.run_count,
+        row.median_percent if row.median_percent is not None else -1.0,
+    )
+
+
+def _keep_conservative_mplus_bracket(
+    brackets: dict[int, MPlusDungeonFit], row: MPlusDungeonFit
+) -> None:
+    previous = brackets.get(row.key_level)
+    if previous is None or (
+        (_conservative_mplus_bracket_priority(row), row.dungeon_name)
+        < (_conservative_mplus_bracket_priority(previous), previous.dungeon_name)
+    ):
+        brackets[row.key_level] = row
+
+
+def _choose_mplus_contextual_bracket(
+    source_brackets: list[dict[int, MPlusDungeonFit]], target_key: int
+) -> MPlusDungeonFit:
+    def priority(row: MPlusDungeonFit) -> tuple[bool, float]:
+        return abs(row.key_level - target_key) <= 2, row.score
+
+    if len(source_brackets) == 1:
+        return max(source_brackets[0].values(), key=priority)
+
+    conservative: dict[int, MPlusDungeonFit] = {}
+    for brackets in source_brackets:
+        for row in brackets.values():
+            _keep_conservative_mplus_bracket(conservative, row)
+    evidence_by_key = {
+        key: _conservative_mplus_bracket_priority(row)
+        for key, row in conservative.items()
+    }
+
+    # Keep the first equally strong bracket within each record. Only selections
+    # from separate records compete on the higher-key tie breaker.
+    candidates: list[MPlusDungeonFit] = []
+    for brackets in source_brackets:
+        best = max(
+            (row for key, row in brackets.items()
+             if _conservative_mplus_bracket_priority(row) == evidence_by_key[key]),
+            key=priority,
+            default=None,
+        )
+        if best is not None:
+            candidates.append(best)
+    winner = max(candidates, key=lambda row: (*priority(row), row.key_level))
+    return conservative[winner.key_level]
+
+
 def mplus_dungeon_fit_rows(
-    applicant: Applicant, listing: Listing | None
+    applicant: Applicant, listing: Listing | None, *, merge_dungeon_aliases: bool = False
 ) -> list[MPlusDungeonFit]:
     if detect_listing_context(listing) != CONTEXT_MPLUS or listing is None:
         return []
     _metric_label, breakdown, _best, _median = role_mplus_view(applicant)
-    rows: list[MPlusDungeonFit] = []
-    for entry in breakdown:
+    groups: dict[int | str, list[dict[int, MPlusDungeonFit]]] = {}
+    for index, entry in enumerate(breakdown):
         if not isinstance(entry, dict):
             continue
         dungeon_name = str(entry.get("name") or "?")
-        best_row: MPlusDungeonFit | None = None
-        window_row: MPlusDungeonFit | None = None
+        group_key = normalise_dungeon_name(dungeon_name) if merge_dungeon_aliases else index
+        if group_key == "":
+            continue
+        brackets: dict[int, MPlusDungeonFit] = {}
         for bracket in _iter_mplus_brackets(entry):
             fit = _mplus_bracket_fit(bracket, listing.key_level)
             if fit is None:
@@ -365,20 +424,20 @@ def mplus_dungeon_fit_rows(
                 # The row is ordered by context fit, but the badge text is the
                 # raw WCL percentile. Keep the colour tied to the printed value.
                 colour=percentile_colour(best_percent),
-                best_percent=safe_percent(bracket.get("parse_percent")),
+                best_percent=best_percent,
                 median_percent=safe_percent(bracket.get("median_percent")),
                 run_count=nonnegative_int(bracket.get("run_count")),
             )
-            if best_row is None or row.score > best_row.score:
-                best_row = row
-            if abs(key_level - listing.key_level) <= 2 and (
-                window_row is None or row.score > window_row.score
-            ):
-                window_row = row
-        if window_row is not None:
-            rows.append(window_row)
-        elif best_row is not None:
-            rows.append(best_row)
+            # Compare all observations of a key before choosing a displayed
+            # bracket. Selecting one bracket per entry first can hide a weaker
+            # duplicate inside the same record or under an alias.
+            _keep_conservative_mplus_bracket(brackets, row)
+        if brackets:
+            groups.setdefault(group_key, []).append(brackets)
+    rows = [
+        _choose_mplus_contextual_bracket(source_brackets, listing.key_level)
+        for source_brackets in groups.values()
+    ]
     rows.sort(key=lambda row: (-row.score, -row.key_level, row.dungeon_name))
     return rows
 
@@ -389,55 +448,36 @@ def mplus_performance_rows(
     """One canonical logged bracket per displayed dungeon, shared by all views."""
     if applicant.fetch_status != "ready" or not wcl_scope_usable(applicant, "mplus"):
         return []
-    rows = mplus_dungeon_fit_rows(applicant, listing)
-    target_key = listing.key_level if rows and listing is not None else None
-    if not rows:
-        _label, breakdown, _best, _median = role_mplus_view(applicant)
-        entries = sorted(
-            [entry for entry in breakdown if isinstance(entry, dict)],
-            key=lambda entry: (-positive_int(entry.get("key_level")), str(entry.get("name") or "")),
-        )
-        for entry in entries:
-            name = str(entry.get("name") or "").strip()
-            best = safe_percent(entry.get("parse_percent"))
-            rows.append(MPlusDungeonFit(
-                dungeon_name=name,
-                key_level=positive_int(entry.get("key_level")),
-                score=best if best is not None else 0.0,
-                text=_bracket_metric_text(entry),
-                colour=percentile_colour(best) if best is not None else "#2a2a33",
-                best_percent=best,
-                median_percent=safe_percent(entry.get("median_percent")),
-                run_count=nonnegative_int(entry.get("run_count")),
-            ))
-
-    def conservative_priority(row: MPlusDungeonFit) -> tuple[bool, float, float, int, float, str]:
-        return (
-            row.best_percent is None,
-            row.score,
-            row.best_percent if row.best_percent is not None else -1.0,
-            row.run_count,
-            row.median_percent if row.median_percent is not None else -1.0,
-            row.dungeon_name,
-        )
-
-    def bracket_priority(row: MPlusDungeonFit) -> tuple[bool, float, int]:
-        if target_key is None:
-            return (row.best_percent is not None, 0.0, row.key_level)
-        return (abs(row.key_level - target_key) <= 2, row.score, row.key_level)
-
-    # Conflicting samples for one dungeon and key cannot justify a higher
-    # estimate. Use the best comparable bracket only across different keys.
+    rows = mplus_dungeon_fit_rows(applicant, listing, merge_dungeon_aliases=True)
+    if rows:
+        return rows
+    _label, breakdown, _best, _median = role_mplus_view(applicant)
+    entries = sorted(
+        [entry for entry in breakdown if isinstance(entry, dict)],
+        key=lambda entry: (-positive_int(entry.get("key_level")), str(entry.get("name") or "")),
+    )
     by_dungeon_key: dict[str, dict[int, MPlusDungeonFit]] = {}
-    for row in rows:
-        key = normalise_dungeon_name(row.dungeon_name)
+    for entry in entries:
+        name = str(entry.get("name") or "").strip()
+        key = normalise_dungeon_name(name)
         if not key:
             continue
-        brackets = by_dungeon_key.setdefault(key, {})
-        selected = brackets.get(row.key_level)
-        if selected is None or conservative_priority(row) < conservative_priority(selected):
-            brackets[row.key_level] = row
-    return [max(brackets.values(), key=bracket_priority) for brackets in by_dungeon_key.values()]
+        best = safe_percent(entry.get("parse_percent"))
+        row = MPlusDungeonFit(
+            dungeon_name=name,
+            key_level=positive_int(entry.get("key_level")),
+            score=best if best is not None else 0.0,
+            text=_bracket_metric_text(entry),
+            colour=percentile_colour(best) if best is not None else "#2a2a33",
+            best_percent=best,
+            median_percent=safe_percent(entry.get("median_percent")),
+            run_count=nonnegative_int(entry.get("run_count")),
+        )
+        _keep_conservative_mplus_bracket(by_dungeon_key.setdefault(key, {}), row)
+    return [
+        max(brackets.values(), key=lambda row: (row.best_percent is not None, row.key_level))
+        for brackets in by_dungeon_key.values()
+    ]
 
 
 def mplus_performance_summary(
