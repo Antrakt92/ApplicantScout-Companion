@@ -994,6 +994,48 @@ def test_download_update_installer_rejects_hash_mismatch(tmp_path):
     assert not (tmp_path / "ApplicantScoutCompanionSetup-0.2.0.exe").exists()
 
 
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_locked_temporary_download_preserves_primary_outcome(tmp_path, monkeypatch, cancelled):
+    class OwnedClient(_DownloadClient):
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    result = _installer_result()
+    wrong_digest = hashlib.sha256(b"other-bytes").hexdigest()
+    client = OwnedClient({
+        result.checksum_url: f"{wrong_digest}  {result.asset_name}\n".encode(),
+    })
+    monkeypatch.setattr(updater_mod.httpx, "Client", lambda **_kwargs: client)
+    original_unlink = Path.unlink
+    blocked_cleanup = []
+
+    def unlink(path, *args, **kwargs):
+        if path.parent == tmp_path and path.suffix == ".tmp":
+            blocked_cleanup.append(path)
+            raise PermissionError("temporary download still open")
+        return original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+    def on_progress(progress):
+        if cancelled and progress.phase == "verifying":
+            control.cancel()
+
+    control = updater_mod.UpdateDownloadControl(on_progress)
+    error, message = (
+        (updater_mod.UpdateCancelled, "Update cancelled")
+        if cancelled else (RuntimeError, "checksum mismatch")
+    )
+    with pytest.raises(error, match=message):
+        download_update_installer(result, download_dir=tmp_path, control=control)
+
+    assert len(blocked_cleanup) == 1
+    assert client.closed
+    assert list(tmp_path.iterdir()) == blocked_cleanup
+
+
 def test_download_update_installer_streams_installer_without_response_content(tmp_path):
     chunks = [b"setup-", b"bytes"]
     digest = hashlib.sha256(b"".join(chunks)).hexdigest()

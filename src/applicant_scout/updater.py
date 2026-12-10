@@ -1015,6 +1015,8 @@ def download_update_installer(
                 tmp_path.unlink()
             except FileNotFoundError:
                 pass
+            except OSError as exc:
+                _log.warning("Could not remove temporary update download (errno=%s)", exc.errno)
         if owns_client:
             http.close()
 
