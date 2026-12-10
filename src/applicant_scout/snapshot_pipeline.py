@@ -188,8 +188,6 @@ def snapshot_semantic_segments(
                 segments.append(tuple(current))
                 current = []
                 observed = {}
-                if isinstance(snap, Snapshot) and snap.version is None:
-                    incoming["version"] = None
             current.append(snap)
             observed.update(incoming)
         if current:
