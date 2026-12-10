@@ -7,6 +7,7 @@ import time
 from dataclasses import replace
 
 import pytest
+import shiboken6
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QColor, QFont, QHelpEvent, QImage, QPainter
 from PySide6.QtWidgets import (
@@ -5350,6 +5351,7 @@ def test_open_overlay_debounces_transient_foreground_loss(
         cache,
         tmp_path,
         game_foreground_probe=lambda: foreground["active"],
+        system_ui_foreground_probe=lambda: False,
     )
     qtbot.addWidget(window)
     qtbot.addWidget(window._launcher)
@@ -8766,6 +8768,24 @@ def test_compact_headers_route_tooltips_and_hidden_legends_use_no_layout_space(
         assert "RaiderIO" in header.toolTip()
     finally:
         window.close()
+        client.close()
+
+
+def test_destroyed_overlay_does_not_run_queued_widget_updates(qtbot, tmp_path):
+    client = WCLClient(WCLAuth("client", "secret", tmp_path))
+    window = OverlayWindow(AppState(), client, CharacterCache(tmp_path), tmp_path)
+    launcher = window._launcher
+
+    try:
+        with qtbot.captureExceptions() as errors:
+            window.show()
+            window.resize(window.width() + 10, window.height() + 10)
+            window._on_screen_topology_changed()
+            shiboken6.delete(window)
+            QApplication.processEvents()
+        assert errors == []
+    finally:
+        launcher.close()
         client.close()
 
 

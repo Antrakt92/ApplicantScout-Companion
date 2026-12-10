@@ -4573,7 +4573,7 @@ class OverlayWindow(QMainWindow):
         if self._refresh_flush_pending:
             return
         self._refresh_flush_pending = True
-        QTimer.singleShot(0, self._flush_overlay_refresh)
+        QTimer.singleShot(0, self, self._flush_overlay_refresh)
 
     def _flush_overlay_refresh(self) -> None:
         if (
@@ -4824,7 +4824,7 @@ class OverlayWindow(QMainWindow):
         self._launcher.set_overlay_open(True)
         if activate:
             self.activateWindow()
-            QTimer.singleShot(0, self._focus_accessibility_entry)
+            QTimer.singleShot(0, self, self._focus_accessibility_entry)
         self._update_foreground_polling()
 
     def _foreground_state(self) -> str:
@@ -6613,7 +6613,7 @@ class OverlayWindow(QMainWindow):
         if self._geometry_clamp_pending:
             return
         self._geometry_clamp_pending = True
-        QTimer.singleShot(0, self._clamp_runtime_geometry)
+        QTimer.singleShot(0, self, self._clamp_runtime_geometry)
 
     def _sync_window_width_limit(self, *, follow_content: bool = False) -> None:
         """Bound native resizing as well as restored geometry, in Qt logical pixels."""
@@ -6727,7 +6727,7 @@ class OverlayWindow(QMainWindow):
         if self._hover_sync_pending:
             return
         self._hover_sync_pending = True
-        QTimer.singleShot(0, self._flush_hover_sync)
+        QTimer.singleShot(0, self, self._flush_hover_sync)
 
     def _flush_hover_sync(self) -> None:
         self._hover_sync_pending = False
@@ -6757,7 +6757,7 @@ class OverlayWindow(QMainWindow):
         if self._pin_sync_pending:
             return
         self._pin_sync_pending = True
-        QTimer.singleShot(0, self._flush_pin_sync)
+        QTimer.singleShot(0, self, self._flush_pin_sync)
 
     def _flush_pin_sync(self) -> None:
         self._pin_sync_pending = False
@@ -8902,7 +8902,7 @@ class OverlayWindow(QMainWindow):
             self._metric_cell_width_cache.clear()
             if not self._column_remeasure_pending:
                 self._column_remeasure_pending = True
-                QTimer.singleShot(0, self._auto_size_metric_columns)
+                QTimer.singleShot(0, self, self._auto_size_metric_columns)
 
         if (
             event is not None
@@ -9020,13 +9020,13 @@ class OverlayWindow(QMainWindow):
         self._reset_panel_height_reservation()
         if had_transient_preview:
             self._sync_delegate_and_panel()
-        QTimer.singleShot(0, self._apply_panel_height_above_table)
+        QTimer.singleShot(0, self, self._apply_panel_height_above_table)
         # Defer cursor-resolve to next event-loop tick: showEvent fires BEFORE
         # the show actually completes (Qt hasn't laid out the table viewport
         # yet, so viewport().rect() is zero-sized). singleShot(0, ...) runs
         # after Qt's layout pass, so rowAt(y) returns the row under the cursor
         # if the window pops up under a stationary mouse — no wiggle required.
-        QTimer.singleShot(0, self._reresolve_hover_from_cursor)
+        QTimer.singleShot(0, self, self._reresolve_hover_from_cursor)
 
     def moveEvent(self, event):
         super().moveEvent(event)
@@ -9047,7 +9047,10 @@ class OverlayWindow(QMainWindow):
             if hasattr(self, "_status_layout"):
                 self._reflow_status_row(event.size().width())
             if hasattr(self, "_panel"):
-                QTimer.singleShot(0, lambda: self._apply_panel_height_above_table(allow_window_resize=False))
+                QTimer.singleShot(
+                    0, self,
+                    lambda: self._apply_panel_height_above_table(allow_window_resize=False),
+                )
             if self._suppress_geometry_persist:
                 return
             self._save_timer.start()
