@@ -5378,6 +5378,7 @@ class _StartupScreenshotsVerification:
     screenshots_dir: Path
     message: str | None = None
     config_generation: int | None = None
+    screenshots_env_override: str | None = None
 
 
 def _verify_startup_screenshots_dir(
@@ -5394,6 +5395,7 @@ def _verify_startup_screenshots_dir(
         expected_generation = cfg.config_generation
         if expected_generation is None:
             expected_generation = config_write_generation()
+    env_override = os.environ.get("APSCOUT_SCREENSHOTS_PATH")
     warning = run_bounded_screenshots_path_probe(screenshots_dir)
     if warning is None:
         return _StartupScreenshotsVerification("ok", cfg, screenshots_dir)
@@ -5406,7 +5408,7 @@ def _verify_startup_screenshots_dir(
             "folder does not exist" in warning
             or "folder has no WoW install markers" in warning
         )
-        and os.environ.get("APSCOUT_SCREENSHOTS_PATH") is None
+        and env_override is None
     ):
         discovered = run_bounded_discovery(screenshots_dir)
         if (
@@ -5432,12 +5434,11 @@ def _verify_startup_screenshots_dir(
                 discovered,
                 config_generation=repair_generation,
             )
-    if os.environ.get("APSCOUT_SCREENSHOTS_PATH") is not None:
-        return _StartupScreenshotsVerification(
-            "env_error", cfg, screenshots_dir, warning
-        )
     return _StartupScreenshotsVerification(
-        "warning", cfg, screenshots_dir, warning
+        "env_error" if env_override is not None else "warning",
+        cfg, screenshots_dir, warning,
+        config_generation=expected_generation,
+        screenshots_env_override=env_override,
     )
 
 
@@ -5462,7 +5463,7 @@ def _surface_startup_verification(
         outcome.config_generation is not None
         and (
             config_write_generation() != outcome.config_generation
-            or os.environ.get("APSCOUT_SCREENSHOTS_PATH") is not None
+            or os.environ.get("APSCOUT_SCREENSHOTS_PATH") != outcome.screenshots_env_override
         )
     ):
         return
@@ -5470,9 +5471,7 @@ def _surface_startup_verification(
         return
     if outcome.kind == "repaired":
         log.warning(
-            "WoW Screenshots folder moved to %s; saved for the next start. "
-            "This session keeps watching %s.",
-            outcome.screenshots_dir,
+            "WoW Screenshots folder moved to %s; saved for the next start.",
             outcome.screenshots_dir,
         )
         QMessageBox.information(
@@ -5517,6 +5516,10 @@ class _StartupScreenshotsVerificationRun:
     def _run(self) -> None:
         if self._cancelled.is_set():
             return
+        config_generation = self._cfg.config_generation
+        if config_generation is None:
+            config_generation = config_write_generation()
+        env_override = os.environ.get("APSCOUT_SCREENSHOTS_PATH")
         try:
             outcome = _verify_startup_screenshots_dir(
                 self._cfg, self._screenshots_dir,
@@ -5529,6 +5532,8 @@ class _StartupScreenshotsVerificationRun:
                 self._cfg,
                 self._screenshots_dir,
                 f"Screenshots folder warning: could not check path: {exc}",
+                config_generation=config_generation,
+                screenshots_env_override=env_override,
             )
         with self._lock:
             if self._cancelled.is_set():

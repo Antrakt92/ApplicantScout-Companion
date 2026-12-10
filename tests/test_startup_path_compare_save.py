@@ -157,6 +157,49 @@ def test_completed_repair_does_not_surface_after_newer_explicit_save(monkeypatch
     assert displayed == []
 
 
+@pytest.mark.parametrize("probe_raises", [False, True])
+@pytest.mark.parametrize("save_newer_path", [False, True])
+def test_startup_warning_requires_the_original_settings_generation(
+    monkeypatch, paths, probe_raises, save_newer_path,
+):
+    cfg, old, _discovered, chosen = paths
+    loaded = _load_fixture_config(monkeypatch, cfg)
+    displayed = []
+
+    def probe(_path):
+        if probe_raises:
+            raise OSError("could not inspect the original Screenshots folder")
+        return "The original Screenshots folder is temporarily unavailable"
+
+    monkeypatch.setattr(main_mod, "run_bounded_screenshots_path_probe", probe)
+    monkeypatch.setattr(main_mod.QMessageBox, "warning", lambda *args: displayed.append(args))
+    run = main_mod._StartupScreenshotsVerificationRun(loaded, old)
+    run._run()
+    if save_newer_path:
+        _save(cfg, str(chosen))
+
+    assert run.surface()
+    assert len(displayed) == (0 if save_newer_path else 1)
+
+
+@pytest.mark.parametrize("change_override", [False, True])
+def test_startup_environment_warning_requires_the_original_override(
+    monkeypatch, paths, change_override,
+):
+    cfg, old, _discovered, chosen = paths
+    monkeypatch.setenv("APSCOUT_SCREENSHOTS_PATH", str(old))
+    loaded = _load_fixture_config(monkeypatch, cfg)
+    displayed = []
+    monkeypatch.setattr(main_mod, "_show_config_error", displayed.append)
+    run = main_mod._StartupScreenshotsVerificationRun(loaded, old)
+    run._run()
+    if change_override:
+        monkeypatch.setenv("APSCOUT_SCREENSHOTS_PATH", str(chosen))
+
+    assert run.surface()
+    assert len(displayed) == (0 if change_override else 1)
+
+
 def test_current_config_removed_during_discovery_is_not_restored_from_legacy(monkeypatch, paths, tmp_path):
     cfg, old, discovered, _chosen = paths
     legacy = tmp_path / "legacy.env"
