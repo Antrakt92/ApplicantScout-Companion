@@ -9,7 +9,7 @@ import logging
 import sys
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from math import ceil
 from pathlib import Path
 
@@ -96,6 +96,7 @@ from .usage_events import UsageActivity
 from . import overlay_presenters as _presenters
 from . import overlay_rows as _overlay_rows
 from . import overlay_fetch as _overlay_fetch
+from .overlay_fetch import FetchIdentity as _FetchIdentity
 from . import overlay_health as _overlay_health
 from . import overlay_row_renderer as _overlay_row_renderer
 from . import overlay_table as _overlay_table
@@ -515,45 +516,6 @@ class _RaidBossFetchSignals(QObject):
 
 
 @dataclass(frozen=True)
-class _FetchIdentity:
-    applicant_id: str
-    charname_key: str
-    server_slug: str
-    region: str
-    spec_id: int
-    metric_role: str
-    row_source: str = "applicants"
-    runtime_generation: int = 0
-    metric_preferences: MetricPreferences = DEFAULT_METRIC_PREFERENCES
-    listing_session_generation: int = 0
-    # Target equality remains reusable; a worker lifetime has separate ownership.
-    operation: FetchOperation | None = field(default=None, compare=False, repr=False)
-    cache_publication_epoch: int | None = field(default=None, compare=False, repr=False)
-    response_publication_epoch: int | None = field(default=None, compare=False, repr=False)
-
-    @property
-    def storage_key(self) -> str:
-        if self.row_source == "applicants":
-            return self.applicant_id
-        return f"{self.row_source}:{self.applicant_id}"
-
-    @property
-    def network_key(self) -> str:
-        return "|".join(
-            (
-                self.charname_key,
-                self.server_slug,
-                self.region,
-                str(self.spec_id),
-                self.metric_role,
-                str(self.runtime_generation),
-                str(self.listing_session_generation),
-                self.metric_preferences.cache_key(),
-            )
-        )
-
-
-@dataclass(frozen=True)
 class _RaidBossFetchFailure:
     expires_at: float | None
     error_kind: str
@@ -596,22 +558,6 @@ def _fetch_identity_for_applicant(
             listing_session_generation=listing_session_generation,
         ),
         charname,
-    )
-
-
-def _same_fetch_target_except_preferences(
-    left: _FetchIdentity, right: _FetchIdentity
-) -> bool:
-    return (
-        left.applicant_id == right.applicant_id
-        and left.row_source == right.row_source
-        and left.charname_key == right.charname_key
-        and left.server_slug == right.server_slug
-        and left.region == right.region
-        and left.spec_id == right.spec_id
-        and left.metric_role == right.metric_role
-        and left.runtime_generation == right.runtime_generation
-        and left.listing_session_generation == right.listing_session_generation
     )
 
 
@@ -708,7 +654,7 @@ def _tracked_fetch_covers(
     return (
         current is not None
         and (current.operation is None or current.operation.is_active())
-        and _same_fetch_target_except_preferences(current, identity)
+        and _overlay_fetch.same_fetch_target(current, identity)
         and current.metric_preferences.covers(identity.metric_preferences)
     )
 
@@ -7751,7 +7697,7 @@ class OverlayWindow(QMainWindow):
             )
             if (
                 current is None or not current[0].metric_preferences.any_enabled
-                or not _same_fetch_target_except_preferences(tracked, current[0])
+                or not _overlay_fetch.same_fetch_target(tracked, current[0])
                 or not tracked.metric_preferences.covers(current[0].metric_preferences)
             ):
                 discard(storage_key)
@@ -8431,12 +8377,12 @@ class OverlayWindow(QMainWindow):
                 self._launch_fetch(applicant)
             self._sync_delegate_and_panel()
             return
-        if ranks.not_found:
+        if action == "apply_not_found":
             self._apply_character_not_found(fetched_identity)
             applicant.clear_wcl_data(fetch_status="not_found")
             applicant.error_message = ""
             applicant.wcl_error_kind = ""
-        elif ranks.error_kind == WCL_ERROR_RESTRICTED:
+        elif action == "apply_restricted":
             current_manual = self._retract_raid_detail_privacy(fetched_identity, ranks.availability, aggregate=True)
             baseline = fetched_identity.cache_publication_epoch
             protected = {
@@ -8458,7 +8404,7 @@ class OverlayWindow(QMainWindow):
             applicant.raid_boss_parses.update(protected_rows)
             applicant.raid_boss_availability.update(protected_states)
             applicant.raid_boss_publication_epochs.update(protected_epochs)
-        elif ranks.error:
+        elif action == "apply_error":
             applicant.clear_wcl_data(fetch_status="error")
             applicant.error_message = ranks.error
             applicant.wcl_error_kind = ranks.error_kind
@@ -8614,7 +8560,7 @@ class OverlayWindow(QMainWindow):
         current_identity, _ = current
         if not current_identity.metric_preferences.any_enabled:
             return
-        if not _same_fetch_target_except_preferences(
+        if not _overlay_fetch.same_fetch_target(
             current_identity, fetched_identity
         ) or not fetched_identity.metric_preferences.covers(
             current_identity.metric_preferences

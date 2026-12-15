@@ -777,33 +777,6 @@ def test_control_quit_during_handoff_does_not_wait_for_installer_exit():
     assert gate.prepare_control_quit(lambda: False) is False
 
 
-def test_wait_for_installer_exit_returns_on_exit_and_times_out():
-    recovered: list = []
-    controller = main_mod._UpdateHandoffRecoveryController(
-        None,
-        on_recover=lambda message, retry: recovered.append((message, retry)),
-        timer_factory=_ProgressFakeTimer,
-        monotonic=time.monotonic,
-    )
-
-    controller._installer_launch = SimpleNamespace(poll=lambda: 0)
-    assert controller.wait_for_installer_exit(5.0) is True
-
-    controller._installer_launch = SimpleNamespace(poll=lambda: None)
-    started = time.monotonic()
-    assert controller.wait_for_installer_exit(0.06) is False
-    assert time.monotonic() - started < 5.0
-
-    controller._installer_launch = None
-    assert controller.wait_for_installer_exit(5.0) is True
-
-    def _boom():
-        raise RuntimeError("synthetic poll failure")
-
-    controller._installer_launch = SimpleNamespace(poll=_boom)
-    assert controller.wait_for_installer_exit(5.0) is False
-
-
 def test_install_progress_skips_identical_reports_but_keeps_first_change_and_final(
     monkeypatch,
 ):

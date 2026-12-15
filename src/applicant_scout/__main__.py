@@ -2373,23 +2373,6 @@ class _UpdateHandoffRecoveryController:
         self._install_estimator = None
         self._install_staging_dir = None
 
-    def wait_for_installer_exit(self, timeout_s: float) -> bool:
-        """Block (bounded) until the handoff installer exits; True on exit."""
-        poll = getattr(self._installer_launch, "poll", None)
-        if not callable(poll):
-            return True
-        deadline = self._monotonic() + max(0.0, timeout_s)
-        while True:
-            try:
-                if poll() is not None:
-                    return True
-            except Exception as exc:  # noqa: BLE001
-                log.warning("Could not poll update installer process: %s", exc)
-                return False
-            if self._monotonic() >= deadline:
-                return False
-            time.sleep(0.05)
-
     def _recover(self, message: str, retry_available: bool) -> None:
         self.disarm()
         self._on_recover(message, retry_available)

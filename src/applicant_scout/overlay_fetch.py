@@ -7,18 +7,55 @@ The window method stays a thin controller: it owns waiter fan-out,
 in-flight bookkeeping, quota refresh, and Applicant mutation, and branches
 on the returned :class:`FetchReconciliation`.
 
-Identity comparison is duck-typed on the ``_FetchIdentity`` fields
-(applicant/row-source/charname/server/region/spec/role/generations) so this
-module never imports ``overlay.py`` (which owns the Qt window). The field
-list mirrors ``overlay._same_fetch_target_except_preferences`` exactly.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
+from .fetch_operation import FetchOperation
+from .metric_preferences import DEFAULT_METRIC_PREFERENCES, MetricPreferences
 from .wcl import WCL_ERROR_RESTRICTED
+
+@dataclass(frozen=True)
+class FetchIdentity:
+    applicant_id: str
+    charname_key: str
+    server_slug: str
+    region: str
+    spec_id: int
+    metric_role: str
+    row_source: str = "applicants"
+    runtime_generation: int = 0
+    metric_preferences: MetricPreferences = DEFAULT_METRIC_PREFERENCES
+    listing_session_generation: int = 0
+    # Target equality remains reusable; a worker lifetime has separate ownership.
+    operation: FetchOperation | None = field(default=None, compare=False, repr=False)
+    cache_publication_epoch: int | None = field(default=None, compare=False, repr=False)
+    response_publication_epoch: int | None = field(default=None, compare=False, repr=False)
+
+    @property
+    def storage_key(self) -> str:
+        if self.row_source == "applicants":
+            return self.applicant_id
+        return f"{self.row_source}:{self.applicant_id}"
+
+    @property
+    def network_key(self) -> str:
+        return "|".join(
+            (
+                self.charname_key,
+                self.server_slug,
+                self.region,
+                str(self.spec_id),
+                self.metric_role,
+                str(self.runtime_generation),
+                str(self.listing_session_generation),
+                self.metric_preferences.cache_key(),
+            )
+        )
+
 
 #: Terminal fetch states that keep their row content when a stale completion
 #: for another target arrives.
@@ -48,28 +85,27 @@ class FetchReconciliation:
     action: FetchAction
 
 
-def _same_fetch_target(left: object, right: object) -> bool:
-    """Target equality ignoring metric preferences (byte-equivalent copy)."""
+def same_fetch_target(
+    left: FetchIdentity, right: FetchIdentity
+) -> bool:
     return (
-        getattr(left, "applicant_id", None) == getattr(right, "applicant_id", None)
-        and getattr(left, "row_source", None) == getattr(right, "row_source", None)
-        and getattr(left, "charname_key", None) == getattr(right, "charname_key", None)
-        and getattr(left, "server_slug", None) == getattr(right, "server_slug", None)
-        and getattr(left, "region", None) == getattr(right, "region", None)
-        and getattr(left, "spec_id", None) == getattr(right, "spec_id", None)
-        and getattr(left, "metric_role", None) == getattr(right, "metric_role", None)
-        and getattr(left, "runtime_generation", None)
-        == getattr(right, "runtime_generation", None)
-        and getattr(left, "listing_session_generation", None)
-        == getattr(right, "listing_session_generation", None)
+        left.applicant_id == right.applicant_id
+        and left.row_source == right.row_source
+        and left.charname_key == right.charname_key
+        and left.server_slug == right.server_slug
+        and left.region == right.region
+        and left.spec_id == right.spec_id
+        and left.metric_role == right.metric_role
+        and left.runtime_generation == right.runtime_generation
+        and left.listing_session_generation == right.listing_session_generation
     )
 
 
 def reconcile_fetch_done(
     *,
     applicant: object | None,
-    fetched_identity: object,
-    current: tuple[object, str] | None,
+    fetched_identity: FetchIdentity,
+    current: tuple[FetchIdentity, str] | None,
     was_current: bool,
     ranks: object,
     metrics_enabled: bool,
@@ -89,22 +125,14 @@ def reconcile_fetch_done(
     if current is None:
         return FetchReconciliation(action="missing_realm")
     current_identity, _charname = current
-    current_prefs = getattr(current_identity, "metric_preferences", None)
-    if current_prefs is not None and not getattr(
-        current_prefs, "any_enabled", True
-    ):
+    current_prefs = current_identity.metric_preferences
+    if not current_prefs.any_enabled:
         return FetchReconciliation(action="current_prefs_disabled")
-    fetched_prefs = getattr(fetched_identity, "metric_preferences", None)
-    covers_current = bool(
-        current_prefs is not None
-        and fetched_prefs is not None
-        and fetched_prefs.covers(current_prefs)
-    )
-    same_target = _same_fetch_target(current_identity, fetched_identity)
+    covers_current = fetched_identity.metric_preferences.covers(current_prefs)
+    same_target = same_fetch_target(current_identity, fetched_identity)
     if (
         not was_current
         and getattr(applicant, "fetch_status", None) == "ready"
-        and current_prefs is not None
         and bool(getattr(applicant, "wcl_data_covers")(current_prefs))
         and same_target
         and covers_current
