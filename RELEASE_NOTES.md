@@ -1,5 +1,19 @@
 # ApplicantScout Companion Release Notes
 
+## 0.25.2 - 15-Dec-2026 — Recover WoW sync and Party updates
+
+Paired release with ApplicantScout addon `0.14.14`.
+
+Supports Retail 12.1.7. The screenshot and QR format remains compatible with previous supported versions.
+
+### Fixed
+
+- Resume WoW sync after a watcher has exited following an earlier stop timeout.
+
+### Paired addon
+
+- Retry inspections when party members come into range. Recover the party roster when member identities become available again after the short retries have ended.
+
 ## 0.25.1 - 10-Dec-2026 — More reliable Mythic+ results and updates
 
 Paired release with ApplicantScout addon `0.14.13`.
