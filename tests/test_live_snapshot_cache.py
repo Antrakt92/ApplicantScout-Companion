@@ -1836,8 +1836,61 @@ def test_live_snapshot_writer_close_times_out_but_can_finish_later(
     flush_thread.join(timeout=2.0)
 
     assert not flush_thread.is_alive()
+    monkeypatch.setattr(writer, "_close_timeout_seconds", 2.0)
     assert writer.close()
     assert calls == 2
+    assert load_live_snapshot(tmp_path, now=102.0) is None
+
+
+def test_live_snapshot_close_uses_new_deadline_after_joining_expired_worker(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+):
+    save_live_snapshot(tmp_path, _live_snapshot(), now=100.0)
+    writer = LiveSnapshotCacheWriter(
+        tmp_path,
+        defer_saves=True,
+        save_debounce_seconds=60.0,
+        close_timeout_seconds=0.5,
+    )
+    writer.submit(Snapshot(listing=None, version=None), now=101.0)
+    stale_started = threading.Event()
+    release_stale = threading.Event()
+    join_entered = threading.Event()
+    original_finish = writer._finish_close
+    results: list[bool] = []
+
+    def delay_first_worker(deadline):
+        stale_started.set()
+        assert release_stale.wait(timeout=5.0)
+        original_finish(deadline)
+
+    monkeypatch.setattr(writer, "_finish_close", delay_first_worker)
+    retry = None
+    try:
+        assert writer.close() is False
+        assert stale_started.wait(timeout=2.0)
+        stale = writer._close_worker
+        assert stale is not None
+        original_join = stale.join
+
+        def observe_retry_join(timeout=None):
+            join_entered.set()
+            return original_join(timeout)
+
+        monkeypatch.setattr(stale, "join", observe_retry_join)
+        monkeypatch.setattr(writer, "_finish_close", original_finish)
+        monkeypatch.setattr(writer, "_close_timeout_seconds", 5.0)
+        retry = threading.Thread(target=lambda: results.append(writer.close()))
+        retry.start()
+        assert join_entered.wait(timeout=2.0)
+    finally:
+        release_stale.set()
+        if retry is not None:
+            retry.join(timeout=5.0)
+
+    assert retry is not None and not retry.is_alive()
+    assert results == [True]
     assert load_live_snapshot(tmp_path, now=102.0) is None
 
 

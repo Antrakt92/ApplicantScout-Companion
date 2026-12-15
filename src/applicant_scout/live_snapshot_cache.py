@@ -633,6 +633,15 @@ class LiveSnapshotCacheWriter:
         # while the caller's single deadline includes locks and pending I/O.
         deadline = time.monotonic() + self._close_timeout_seconds
         self._close_requested.set()
+        for _attempt in range(2):
+            result = self._close_attempt(deadline)
+            if result is not None:
+                return result
+        _log.warning("Live snapshot shutdown is incomplete; persistence remains pending.")
+        return False
+
+    def _close_attempt(self, deadline: float) -> bool | None:
+        """Return None when a prior caller's worker has exited without saving."""
         if not self._close_lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
             _log.warning("Live snapshot shutdown did not complete within its deadline.")
             return False
@@ -641,10 +650,11 @@ class LiveSnapshotCacheWriter:
         start_failed = False
         try:
             worker = self._close_worker
-            if worker is not None and not worker.is_alive() and self._close_result:
-                completed = True
-                return True
             if worker is None or not worker.is_alive():
+                joining_existing = False
+                if worker is not None and self._close_result:
+                    completed = True
+                    return True
                 if not self._lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
                     return False
                 try:
@@ -673,6 +683,8 @@ class LiveSnapshotCacheWriter:
                     self._close_worker = None
                     start_failed = True
                     return False
+            else:
+                joining_existing = True
             joining = True
         finally:
             self._close_lock.release()
@@ -681,10 +693,15 @@ class LiveSnapshotCacheWriter:
             elif not joining and not completed:
                 _log.warning("Live snapshot shutdown did not complete within its deadline.")
         worker.join(timeout=max(0.0, deadline - time.monotonic()))
-        completed = not worker.is_alive() and self._close_result
-        if not completed:
-            _log.warning("Live snapshot shutdown is incomplete; persistence remains pending.")
-        return completed
+        if not worker.is_alive():
+            if self._close_result:
+                return True
+            if joining_existing and time.monotonic() < deadline:
+                # The worker kept the original caller's deadline. This caller
+                # can still take ownership once within its own remaining time.
+                return None
+        _log.warning("Live snapshot shutdown is incomplete; persistence remains pending.")
+        return False
 
     def _finish_close(self, deadline: float) -> None:
         if not self._write_lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
