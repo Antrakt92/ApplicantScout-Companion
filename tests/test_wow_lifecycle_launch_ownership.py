@@ -130,3 +130,40 @@ def test_failed_owned_helper_stop_can_be_retried(monkeypatch, failure):
         wow_lifecycle.start_wow_sync_watcher(check_existing=False)
     assert wow_lifecycle.stop_current_session_watcher()
     assert process.attempts == 2
+
+
+def test_exited_retired_helper_allows_sync_to_restart(monkeypatch, tmp_path):
+    class Process:
+        returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            raise PermissionError("temporarily unavailable")
+
+    retired = Process()
+    replacement = Process()
+    monkeypatch.setattr(wow_lifecycle, "_CURRENT_SESSION_WATCHER", retired)
+    monkeypatch.setattr(wow_lifecycle.subprocess, "Popen", lambda *_args, **_kwargs: replacement)
+    assert not wow_lifecycle.stop_current_session_watcher()
+    retired.returncode = 0
+
+    assert wow_lifecycle.start_wow_sync_watcher(
+        executable_path=tmp_path / "ApplicantScout.exe", check_existing=False,
+    ) is replacement
+    assert wow_lifecycle._RETIRED_SESSION_WATCHERS == []
+
+
+def test_unknown_retired_helper_status_still_blocks_sync_restart(monkeypatch):
+    class Process:
+        def poll(self):
+            raise OSError("temporarily unable to poll")
+
+    retired = Process()
+    wow_lifecycle._RETIRED_SESSION_WATCHERS.append(retired)
+    monkeypatch.setattr(wow_lifecycle.subprocess, "Popen", lambda *_args, **_kwargs: pytest.fail("launched prematurely"))
+
+    with pytest.raises(RuntimeError, match="requires shutdown"):
+        wow_lifecycle.start_wow_sync_watcher(check_existing=False)
+    assert wow_lifecycle._RETIRED_SESSION_WATCHERS == [retired]

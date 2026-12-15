@@ -552,6 +552,17 @@ def start_wow_sync_watcher(
     launch_arguments = arguments if arguments is not None else spec.arguments
     global _CURRENT_SESSION_WATCHER, _CURRENT_SESSION_WATCHER_START
     with _CURRENT_SESSION_WATCHER_LOCK:
+        # A previous shutdown can fail even if the helper later exits normally.
+        # Only a confirmed exit releases ownership for a replacement launch.
+        still_retired = []
+        for retired in _RETIRED_SESSION_WATCHERS:
+            try:
+                if retired.poll() is not None:
+                    continue
+            except (OSError, subprocess.SubprocessError):
+                pass
+            still_retired.append(retired)
+        _RETIRED_SESSION_WATCHERS[:] = still_retired
         if _RETIRED_SESSION_WATCHERS:
             raise RuntimeError("A previous WoW lifecycle watcher still requires shutdown")
         current = _CURRENT_SESSION_WATCHER
