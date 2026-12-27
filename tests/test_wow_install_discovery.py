@@ -73,3 +73,44 @@ def test_moved_xptr_can_be_discovered_without_running_client(monkeypatch, tmp_pa
     assert discovery.discover_wow_screenshots(
         tmp_path / "old" / "Games" / "World of Warcraft" / "_xptr_" / "Screenshots"
     ) == xptr / "Screenshots"
+
+
+def test_active_client_without_screenshots_prevents_switch_to_stopped_copy(
+    monkeypatch, tmp_path: Path,
+):
+    active = _install(tmp_path / "active")
+    (active / "Screenshots").rmdir()
+    _install(tmp_path / "stopped")
+    monkeypatch.setattr(discovery, "_running_wow_roots", lambda: [active])
+    monkeypatch.setattr(discovery, "_fixed_drive_roots", lambda: [tmp_path / "stopped"])
+
+    assert discovery.discover_wow_screenshots(
+        tmp_path / "old" / "_retail_" / "Screenshots"
+    ) is None
+
+
+def test_unknown_running_clients_prevent_auto_selection(monkeypatch, tmp_path: Path):
+    _install(tmp_path / "stopped")
+    monkeypatch.setattr(discovery, "_running_wow_roots", lambda: None)
+    monkeypatch.setattr(discovery, "_fixed_drive_roots", lambda: [tmp_path / "stopped"])
+
+    assert discovery.discover_wow_screenshots(
+        tmp_path / "old" / "_retail_" / "Screenshots"
+    ) is None
+
+
+def test_process_snapshot_matches_live_image_and_rejects_reused_pid(monkeypatch, tmp_path):
+    active = _install(tmp_path / "active")
+    monkeypatch.setattr(
+        discovery, "_windows_process_snapshot",
+        lambda: [(1, "WowClassic.exe"), (2, "WOW.EXE")],
+    )
+    images = {2: active / "Wow.exe"}
+    monkeypatch.setattr(discovery, "_process_image_for_pid", images.__getitem__)
+    assert discovery._running_wow_roots() == [active]
+
+    images[2] = active / "other.exe"
+    assert discovery._running_wow_roots() is None
+
+    monkeypatch.setattr(discovery, "_windows_process_snapshot", lambda: None)
+    assert discovery._running_wow_roots() is None

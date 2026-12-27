@@ -13,65 +13,29 @@ from .screenshots_path_probe import (
     WOW_CLIENT_ROOT_NAMES,
     _looks_like_wow_client_root,
 )
-from .wow_lifecycle import _PROCESSENTRY32W
+from .wow_lifecycle import WOW_PROCESS_NAMES, _process_image_for_pid, _windows_process_snapshot
 
 
 DISCOVER_WOW_ARG = "--internal-discover-wow-screenshots"
-_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-_TH32CS_SNAPPROCESS = 0x2
 _DRIVE_FIXED = 3
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-def _running_wow_roots() -> list[Path]:
-    if sys.platform != "win32":
-        return []
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
-    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-    kernel32.Process32FirstW.argtypes = (wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W))
-    kernel32.Process32FirstW.restype = wintypes.BOOL
-    kernel32.Process32NextW.argtypes = kernel32.Process32FirstW.argtypes
-    kernel32.Process32NextW.restype = wintypes.BOOL
-    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.QueryFullProcessImageNameW.argtypes = (
-        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
-        ctypes.POINTER(wintypes.DWORD),
-    )
-    kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
-    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
-    kernel32.CloseHandle.restype = wintypes.BOOL
-    snapshot = kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
-    if snapshot in (None, ctypes.c_void_p(-1).value):
-        return []
+def _running_wow_roots() -> list[Path] | None:
+    """An incomplete snapshot cannot establish a unique active installation."""
+    snapshot = _windows_process_snapshot()
+    if snapshot is None:
+        return None
+    names = {name.casefold() for name in WOW_PROCESS_NAMES}
     roots: list[Path] = []
-    try:
-        entry = _PROCESSENTRY32W()
-        entry.dwSize = ctypes.sizeof(entry)
-        if not kernel32.Process32FirstW(snapshot, ctypes.byref(entry)):
-            return []
-        while True:
-            if entry.szExeFile.casefold() in {"wow.exe", "wowt.exe"}:
-                handle = kernel32.OpenProcess(
-                    _PROCESS_QUERY_LIMITED_INFORMATION, False, entry.th32ProcessID
-                )
-                if handle:
-                    try:
-                        buffer = ctypes.create_unicode_buffer(32768)
-                        length = wintypes.DWORD(len(buffer))
-                        if kernel32.QueryFullProcessImageNameW(
-                            handle, 0, buffer, ctypes.byref(length)
-                        ):
-                            image = Path(buffer.value)
-                            if image.parent.name.casefold() in WOW_CLIENT_ROOT_NAMES:
-                                roots.append(image.parent)
-                    finally:
-                        kernel32.CloseHandle(handle)
-            if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
-                break
-    finally:
-        kernel32.CloseHandle(snapshot)
+    for pid, name in snapshot:
+        if name.casefold() not in names:
+            continue
+        image = _process_image_for_pid(pid)
+        if image is None or image.name.casefold() != name.casefold():
+            return None
+        if image.parent.name.casefold() in WOW_CLIENT_ROOT_NAMES:
+            roots.append(image.parent)
     return roots
 
 
@@ -108,13 +72,17 @@ def discover_wow_screenshots(previous: Path) -> Path | None:
             and (root / "Screenshots").is_dir()
         )
 
-    running = list(dict.fromkeys(
-        root / "Screenshots" for root in _running_wow_roots() if valid(root)
-    ))
-    if len(running) == 1:
-        return running[0]
-    if running:
+    roots = _running_wow_roots()
+    if roots is None:
         return None
+    # Count active installs before checking folder readiness. A new client
+    # may not have taken its first screenshot yet. Never save a stale copy.
+    running = {root for root in roots if root.name.casefold() == client_name}
+    if running:
+        if len(running) != 1:
+            return None
+        active = running.pop()
+        return active / "Screenshots" if valid(active) else None
 
     # Preserve a custom folder layout after a drive-letter move, then try the
     # usual Battle.net install locations. No recursive walk or network drives.

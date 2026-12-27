@@ -663,3 +663,24 @@ def test_stop_current_session_watcher_clears_reference_before_process_wait(
     assert wow_lifecycle.stop_current_session_watcher()
 
     assert calls == ["terminate", "wait:2.0"]
+
+
+@pytest.mark.parametrize("names", [None, []])
+def test_empty_process_list_cannot_confirm_wow_exit(monkeypatch, names):
+    monkeypatch.setattr(wow_lifecycle, "_windows_process_image_names", lambda: names)
+    monkeypatch.setattr(
+        wow_lifecycle.subprocess, "run", lambda *_a, **_kw: _Completed(stdout="\r\n")
+    )
+    assert wow_lifecycle.is_wow_running(unknown_on_error=True) is None
+    assert wow_lifecycle.is_wow_running() is False
+
+
+def test_tasklist_tolerates_non_decodable_process_names(
+    monkeypatch: pytest.MonkeyPatch, _tasklist_fallback: None,
+):
+    def tasklist(*_args, **kwargs):
+        output = b'"other-\xff.exe","1"\n"Wow.exe","2"\n'
+        return _Completed(stdout=output.decode("utf-8", errors=kwargs.get("errors", "strict")))
+
+    monkeypatch.setattr(wow_lifecycle.subprocess, "run", tasklist)
+    assert wow_lifecycle.is_wow_running(unknown_on_error=True) is True

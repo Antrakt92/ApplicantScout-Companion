@@ -67,6 +67,11 @@ def _tasklist_image_names(stdout: str) -> list[str]:
 
 
 def _windows_process_image_names() -> list[str] | None:
+    snapshot = _windows_process_snapshot()
+    return None if snapshot is None else [name for _, name in snapshot]
+
+
+def _windows_process_snapshot() -> list[tuple[int, str]] | None:
     """Return one Tool Help process snapshot, or None when Win32 cannot provide it."""
     if sys.platform != "win32":
         return None
@@ -100,17 +105,18 @@ def _windows_process_image_names() -> list[str] | None:
         entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
         ctypes.set_last_error(0)
         if not process_first(snapshot, ctypes.byref(entry)):
-            return [] if ctypes.get_last_error() == _ERROR_NO_MORE_FILES else None
+            # A complete system snapshot includes at least our own process.
+            return None
 
-        names: list[str] = []
+        processes: list[tuple[int, str]] = []
         while True:
             image_name = entry.szExeFile.strip()
             if image_name:
-                names.append(image_name)
+                processes.append((entry.th32ProcessID, image_name))
             ctypes.set_last_error(0)
             if not process_next(snapshot, ctypes.byref(entry)):
                 if ctypes.get_last_error() == _ERROR_NO_MORE_FILES:
-                    return names
+                    return processes or None
                 return None
     except (AttributeError, OSError, ValueError):
         return None
@@ -230,13 +236,14 @@ def is_wow_running(
 ) -> bool | None:
     """Return True when a Retail WoW process is visible to this user."""
     image_names = _windows_process_image_names()
-    if image_names is None:
+    if not image_names:
         try:
             completed = subprocess.run(
                 ["tasklist", "/FO", "CSV", "/NH"],
                 check=False,
                 capture_output=True,
                 text=True,
+                errors="replace",
                 creationflags=_CREATE_NO_WINDOW,
                 timeout=5,
             )
@@ -244,11 +251,9 @@ def is_wow_running(
             if unknown_on_error:
                 return None
             return False
-        if completed.returncode != 0:
-            if unknown_on_error:
-                return None
-            return False
-        image_names = _tasklist_image_names(completed.stdout)
+        image_names = _tasklist_image_names(completed.stdout) if completed.returncode == 0 else []
+        if not image_names:
+            return None if unknown_on_error else False
     expected = {name.casefold() for name in process_names}
     return any(name.casefold() in expected for name in image_names)
 
@@ -336,6 +341,11 @@ def foreground_state(
 
 def process_name_for_pid(pid: int) -> str | None:
     """Return the executable basename for a Windows process id."""
+    image = _process_image_for_pid(pid)
+    return image.name if image is not None else None
+
+
+def _process_image_for_pid(pid: int) -> Path | None:
     if sys.platform != "win32" or pid <= 0:
         return None
     try:
@@ -362,7 +372,7 @@ def process_name_for_pid(pid: int) -> str | None:
             buffer = ctypes.create_unicode_buffer(size.value)
             if not query_image_name(handle, 0, buffer, ctypes.byref(size)):
                 return None
-            return Path(buffer.value).name
+            return Path(buffer.value)
         finally:
             close_handle(handle)
     except (AttributeError, OSError, ValueError):
