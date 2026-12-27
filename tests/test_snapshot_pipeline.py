@@ -34,7 +34,7 @@ def party_pipeline(qtbot, tmp_path):
     window = OverlayWindow(state, client, CharacterCache(tmp_path), tmp_path)
     qtbot.addWidget(window, before_close_func=lambda window: window.shutdown_fetches())
     qtbot.addWidget(window._launcher)
-    window._launch_fetch = lambda _member: None
+    window._launch_fetch = lambda *_args, **_kwargs: None
     window._foreground_state = lambda: "game"
     window._game_foreground = True
     machine.rosterChanged.connect(window.on_roster_changed)
@@ -468,6 +468,37 @@ def _stamped_snapshot(mtime_ns: int, file_id: str = "shot.jpg") -> Snapshot:
     )
 
 
+def test_decode_error_reschedules_snapshot_after_scheduler_interruption():
+    applied: list[Snapshot] = []
+    failures: list[tuple[str, str]] = []
+    callbacks: list[Callable[[], None]] = []
+    interrupted = True
+
+    def schedule(callback: Callable[[], None]) -> None:
+        nonlocal interrupted
+        if interrupted:
+            interrupted = False
+            raise RuntimeError("scheduler temporarily unavailable")
+        callbacks.append(callback)
+
+    queue = SnapshotApplyQueue(
+        SimpleNamespace(apply_snapshot=applied.append),
+        SimpleNamespace(),
+        lambda path, reason: failures.append((path, reason)),
+        signal_gate=_CurrentGate(),
+        generation=0,
+        scheduler=schedule,
+    )
+    snap = _stamped_snapshot(100)
+    queue.enqueue_snapshot(snap)
+    assert callbacks == []
+    queue.enqueue_decode_failed("bad.jpg", "failed", SnapshotSource(200, "bad.jpg", 10))
+    assert len(callbacks) == 1
+    callbacks.pop()()
+    assert applied == [snap]
+    assert failures == [("bad.jpg", "failed")]
+
+
 def test_flush_snapshot_reports_only_newer_retained_failure():
     applied: list[Snapshot] = []
     failures: list[tuple[str, str]] = []
@@ -549,7 +580,8 @@ def test_apply_plan_step_failure_retains_and_retries_once():
 
 
 class _RetiredGate:
-    def is_current(self, _generation: int) -> bool:
+    def is_current(self, generation: int) -> bool:
+        del generation
         return False
 
 

@@ -565,6 +565,10 @@ class SnapshotApplyQueue:
         ):
             self._retained_decode_failure = failure
         if self._pending is not None and self._pending[0] == "snapshot":
+            # A scheduler interruption can leave valid state without a GUI
+            # callback. Retry dispatch without extending the planning budget.
+            if not self._planning_retry_attempted:
+                self._schedule_flush()
             return
         self._pending = ("decode_failed", (path, reason, source))
         self._schedule_flush()
