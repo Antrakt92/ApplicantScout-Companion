@@ -560,3 +560,36 @@ def test_main_control_wrapper_forwards_an_already_parsed_frame(
 
     assert calls == ["quit"]
     assert socket.calls[0] == "write:ok"
+
+
+@pytest.mark.parametrize("failure", ["construct", "connect"])
+def test_failed_control_startup_releases_listener_and_owner(failure):
+    closed = []
+
+    class Owner(runtime_control.RuntimeOwner):
+        def close(self):
+            closed.append("owner")
+
+    class Server:
+        def __init__(self, _app):
+            if failure == "construct":
+                raise RuntimeError(failure)
+            self.newConnection = SimpleNamespace(connect=self.connect)
+
+        def listen(self, _name):
+            return True
+
+        def connect(self, _slot):
+            raise RuntimeError(failure)
+
+        def close(self):
+            closed.append("listener")
+
+    owner = Owner()
+    with pytest.raises(RuntimeError, match=failure):
+        runtime_control.create_control_server(
+            app=object(), quit_app=lambda: None, show_settings=lambda: None,
+            acquire_owner=lambda: owner, local_server_type=Server,
+        )
+
+    assert closed == (["owner"] if failure == "construct" else ["listener", "owner"])

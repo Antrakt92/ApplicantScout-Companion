@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import ExitStack
 import ctypes
 from dataclasses import dataclass
 import getpass
@@ -315,8 +316,11 @@ def create_control_server(
         log.info("Concurrent ApplicantScout runtime owns startup.")
         raise DuplicateInstanceFound
 
-    server = opts.local_server_type(opts.app)
-    try:
+    # A parented Qt listener outlives this frame on setup failure. Close
+    # it before handing runtime ownership back to another process.
+    with ExitStack() as rollback:
+        rollback.callback(runtime_owner.close)
+        server = opts.local_server_type(opts.app)
         socket_option = getattr(
             getattr(opts.local_server_type, "SocketOption", None),
             "UserAccessOption",
@@ -340,22 +344,22 @@ def create_control_server(
             opts.local_server_type.removeServer(opts.server_name)
             if not server.listen(opts.server_name):
                 raise ControlServerUnavailable(server.errorString())
-    except BaseException:
-        runtime_owner.close()
-        raise
-
-    setattr(server, "_applicant_scout_runtime_owner", runtime_owner)
-    drain = opts.drain_connections or drain_control_connections
-    server.newConnection.connect(
-        lambda: drain(
-            server,
-            opts.quit_app,
-            opts.show_settings,
-            can_quit=opts.can_quit,
-            prepare_quit=opts.prepare_quit,
-            quit_blocked=opts.quit_blocked,
+        close = getattr(server, "close", None)
+        if callable(close):
+            rollback.callback(close)
+        setattr(server, "_applicant_scout_runtime_owner", runtime_owner)
+        drain = opts.drain_connections or drain_control_connections
+        server.newConnection.connect(
+            lambda: drain(
+                server,
+                opts.quit_app,
+                opts.show_settings,
+                can_quit=opts.can_quit,
+                prepare_quit=opts.prepare_quit,
+                quit_blocked=opts.quit_blocked,
+            )
         )
-    )
+        rollback.pop_all()
     return server
 
 
