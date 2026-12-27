@@ -1587,6 +1587,41 @@ def test_empty_roster_clears_party_pin_cache_before_same_member_returns(
     assert win._panel._unpin_button.isHidden()
 
 
+@pytest.mark.parametrize("inactive", [False, True])
+@pytest.mark.parametrize("departing", ["tank-realm", "host-realm"])
+def test_party_pin_tracks_continuous_membership_across_roster_updates(
+    qtbot, tmp_path, inactive, departing
+):
+    state = AppState()
+    state.applicants["7:1"] = _app("7:1", "Applicant-Realm")
+    state.party_members["host-realm"] = _member("host-realm", "Host-Realm")
+    state.party_members["tank-realm"] = _member("tank-realm", "Tank-Realm", "TANK")
+    win = _window(tmp_path, qtbot, state)
+    win._on_source_tab_changed("party")
+    win._on_table_keyboard_navigated(win._row_for_id["tank-realm"])
+    win._on_cell_clicked(win._row_for_id["tank-realm"], COL_NAME)
+    assert win._pinned_id == "tank-realm"
+    if inactive:
+        win._on_source_tab_changed("applicants")
+        win._on_cell_clicked(0, COL_NAME)
+
+    # Two authoritative updates before Qt paints the table again.
+    member = state.party_members.pop(departing)
+    win.on_roster_changed()
+    expected = None if departing == "tank-realm" else "tank-realm"
+    assert win._hover_by_tab["party"] == expected
+    assert win._keyboard_by_tab["party"] == expected
+    state.party_members[departing] = member
+    win.on_roster_changed()
+    win._flush_overlay_refresh()
+    if inactive:
+        assert win._pinned_id == "7:1"
+        win._on_source_tab_changed("party")
+
+    assert win._pinned_id == win._pinned_by_tab["party"] == expected
+    assert win._panel._unpin_button.isHidden() == (expected is None)
+
+
 def test_party_title_keeps_listing_key_context(qtbot, tmp_path):
     state = AppState()
     state.listing = _listing()

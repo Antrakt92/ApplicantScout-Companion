@@ -709,11 +709,12 @@ class RosterDiff:
     """Pure roster diff: decoded snapshot rows vs current party members."""
 
     new_by_id: dict[str, DecodedRosterMember] = dataclass_field(default_factory=dict)
-    old_ids: frozenset[str] = frozenset()
-    new_ids: frozenset[str] = frozenset()
     removed_ids: frozenset[str] = frozenset()
     added_ids: frozenset[str] = frozenset()
-    structurally_changed: bool = False
+
+    @property
+    def structurally_changed(self) -> bool:
+        return bool(self.removed_ids or self.added_ids)
 
 
 @dataclass(frozen=True)
@@ -1311,11 +1312,8 @@ class StateMachine(QObject):
         new_ids = frozenset(new_by_id)
         return RosterDiff(
             new_by_id=new_by_id,
-            old_ids=old_ids,
-            new_ids=new_ids,
             removed_ids=old_ids - new_ids,
             added_ids=new_ids - old_ids,
-            structurally_changed=bool(old_ids ^ new_ids),
         )
 
     def _apply_roster_snapshot(
@@ -1330,11 +1328,9 @@ class StateMachine(QObject):
     ) -> bool:
         diff = self._diff_roster(roster)
         new_by_id = diff.new_by_id
-        old_ids = set(diff.old_ids)
-        new_ids = set(diff.new_ids)
         changed = diff.structurally_changed
 
-        for member_id in old_ids - new_ids:
+        for member_id in diff.removed_ids:
             self._state.remove_party_member(member_id)
 
         for member_id, decoded in new_by_id.items():

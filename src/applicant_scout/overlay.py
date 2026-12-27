@@ -305,7 +305,6 @@ CELL_FONT_SIG_ROLE = Qt.ItemDataRole.UserRole + 31
 MPLUS_GROUP_LANE_MAX_WIDTH = 96
 MPLUS_GROUP_LANE_MIN_WIDTH = 42
 MPLUS_INDIVIDUAL_LANE_MIN_WIDTH = 40
-_TABLE_DETAIL_ONLY_APPLICANT_FIELDS = {"raid_boss_parses"}
 
 MAX_WCL_RETRY_BATCH = 3
 WCL_RETRY_CUSHION_MS = 250
@@ -5274,21 +5273,23 @@ class OverlayWindow(QMainWindow):
             and not self._can_apply_manual_target_key()
         ):
             self._clear_manual_target_key()
-        if len(self._state.party_members) == 0:
-            self._last_raid_listing = None
-            self._hover_by_tab["party"] = None
-            self._pinned_by_tab["party"] = None
-            self._keyboard_by_tab["party"] = None
-            if self._active_tab == "party":
+        # A departure and rejoin may share one paint, or Party may be inactive.
+        # Invalidate the interaction now, keeping the keyboard's nearest-row anchor.
+        members = self._state.party_members
+        for cache in (self._hover_by_tab, self._pinned_by_tab, self._keyboard_by_tab):
+            if cache["party"] not in members:
+                cache["party"] = None
+        if self._active_tab == "party":
+            if self._hover_id not in members:
                 self._hover_id = None
+            if self._pinned_id not in members:
                 self._pinned_id = None
+            if not members:
                 self._keyboard_id = None
                 self._keyboard_preview_active = False
-        if (
-            len(self._state.party_members) == 0
-            and self._state.count() == 0
-            and self._state.listing is None
-        ):
+        if not members:
+            self._last_raid_listing = None
+        if not members and self._state.count() == 0 and self._state.listing is None:
             self._clear_manual_target_key()
             self._schedule_overlay_refresh(update_title=True, maybe_show=False)
             if not self._party.waiting_for_group:
