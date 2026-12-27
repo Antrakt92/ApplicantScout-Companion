@@ -1411,6 +1411,100 @@ def test_load_config_round_trips_current_schema_version(
     assert cfg.wcl_client_id == "client"
 
 
+@pytest.mark.parametrize("discovery", [False, True])
+@pytest.mark.parametrize("schema", ["invalid", str(config_mod.CONFIG_SCHEMA_VERSION + 1)])
+def test_config_writers_recheck_schema_before_replacing_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, discovery: bool, schema: str
+):
+    target = tmp_path / "config.env"
+    monkeypatch.delenv("APSCOUT_SCREENSHOTS_PATH", raising=False)
+    original = f"APSCOUT_CONFIG_SCHEMA={schema}\nAPSCOUT_SCREENSHOTS_PATH=old\n".encode()
+    target.write_bytes(original)
+    generation = config_mod.config_write_generation()
+    with pytest.raises(ConfigError, match="APSCOUT_CONFIG_SCHEMA|downgrade"):
+        if discovery:
+            config_mod.save_discovered_screenshots_path(
+                Path("new"), config_path=target, expected_path=Path("old")
+            )
+        else:
+            save_config_values(
+                wcl_client_id="", wcl_client_secret="", region="EU", config_path=target
+            )
+    assert target.read_bytes() == original
+    assert config_mod.config_write_generation() == generation
+
+
+def test_rollback_restores_config_after_truncated_utf8_write(tmp_path: Path):
+    cfg = _cfg(tmp_path)
+    assert cfg.config_path is not None
+    cfg.config_path.parent.mkdir(parents=True)
+    original = b"APSCOUT_REGION=EU\n"
+    cfg.config_path.write_bytes(original)
+    snapshot = main_mod._capture_persisted_config_snapshot(cfg)
+    cfg.config_path.write_bytes(b"APSCOUT_CONFIG_SCHEMA=1\nNOTE=\xd0")
+    main_mod._restore_persisted_config_snapshot(snapshot)
+    assert cfg.config_path.read_bytes() == original
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_rollback_leaves_replacement_from_newer_companion_untouched(
+    tmp_path: Path, existing: bool
+):
+    cfg = _cfg(tmp_path)
+    assert cfg.config_path is not None
+    cfg.config_path.parent.mkdir(parents=True)
+    if existing:
+        cfg.config_path.write_bytes(b"APSCOUT_REGION=EU\n")
+    snapshot = main_mod._capture_persisted_config_snapshot(cfg)
+    replacement = f"APSCOUT_CONFIG_SCHEMA={config_mod.CONFIG_SCHEMA_VERSION + 1}\n".encode()
+    cfg.config_path.write_bytes(replacement)
+    with pytest.raises(ConfigError, match="downgrade"):
+        main_mod._restore_persisted_config_snapshot(snapshot)
+    assert cfg.config_path.read_bytes() == replacement
+
+
+@pytest.mark.parametrize("override", [None, "1"])
+def test_utf8_bom_does_not_hide_newer_schema(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, override: str | None
+):
+    _clean_load_config_env(monkeypatch, tmp_path)
+    monkeypatch.delenv("APSCOUT_CONFIG_SCHEMA", raising=False)
+    if override is not None:
+        monkeypatch.setenv("APSCOUT_CONFIG_SCHEMA", override)
+    target = user_config_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        f"APSCOUT_CONFIG_SCHEMA={config_mod.CONFIG_SCHEMA_VERSION + 1}\n",
+        encoding="utf-8-sig",
+    )
+    with pytest.raises(ConfigError, match="downgrade"):
+        load_config()
+
+
+def test_utf8_bom_first_setting_is_replaced_once(tmp_path: Path):
+    target = tmp_path / "config.env"
+    target.write_text('APSCOUT_REGION=US\nNOTE="Привет"\n', encoding="utf-8-sig")
+    save_config_values(
+        wcl_client_id="", wcl_client_secret="", region="EU", config_path=target
+    )
+    assert target.read_text(encoding="utf-8").count("APSCOUT_REGION=") == 1
+    saved = config_mod.read_user_config_values(target)
+    assert (saved["APSCOUT_REGION"], saved["NOTE"]) == ("EU", "Привет")
+
+
+def test_utf8_bom_discovery_replaces_first_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    monkeypatch.delenv("APSCOUT_SCREENSHOTS_PATH", raising=False)
+    target = tmp_path / "config.env"
+    target.write_text("APSCOUT_SCREENSHOTS_PATH=old\n", encoding="utf-8-sig")
+    assert config_mod.save_discovered_screenshots_path(
+        Path("new"), config_path=target, expected_path=Path("old")
+    )
+    assert target.read_text(encoding="utf-8").count("APSCOUT_SCREENSHOTS_PATH=") == 1
+    assert config_mod.read_user_config_values(target)["APSCOUT_SCREENSHOTS_PATH"] == "new"
+
+
 def test_load_config_rejects_newer_schema_version_with_ptr_downgrade_message(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):

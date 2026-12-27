@@ -6,11 +6,10 @@ import os
 import sys
 import json
 import threading
-from io import StringIO
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from dotenv.parser import parse_stream
+from dotenv.parser import Binding, parse_stream
 
 from .atomic_io import (
     apply_private_directory_mode,
@@ -283,28 +282,45 @@ def _legacy_env_path() -> Path | None:
     return candidate if candidate.exists() else None
 
 
-def _read_env_file(path: Path) -> dict[str, str]:
-    values: dict[str, str] = {}
+def _read_env_bindings(path: Path) -> tuple[list[Binding], dict[str, str]]:
     with path.open(encoding="utf-8") as stream:
-        for binding in parse_stream(stream):
-            if binding.error:
-                # Original.string holds the raw line and may contain secrets;
-                # ConfigError surfaces via QMessageBox, so only the 1-based
-                # line number may be reported — never the offending content.
-                raise ConfigError(
-                    f"Could not parse ApplicantScout config at {path}: "
-                    f"invalid line {binding.original.line}"
-                )
-            if binding.key is not None:
-                if binding.value is None:
-                    # A line without `=` parses as a bare key; fail closed with
-                    # the 1-based line number only — never the raw content.
-                    raise ConfigError(
-                        f"Could not parse ApplicantScout config at {path}: "
-                        f"invalid line {binding.original.line}"
-                    )
-                values[binding.key] = binding.value
-    return values
+        bindings = list(parse_stream(stream))
+    values: dict[str, str] = {}
+    for binding in bindings:
+        # A bare key is invalid too. Only report the line number because
+        # the original text may contain credentials.
+        if binding.error or (binding.key is not None and binding.value is None):
+            raise ConfigError(
+                f"Could not parse ApplicantScout config at {path}: "
+                f"invalid line {binding.original.line}"
+            )
+        if binding.key is not None and binding.value is not None:
+            values[binding.key] = binding.value
+    return bindings, values
+
+
+def _read_env_file(path: Path) -> dict[str, str]:
+    return _read_env_bindings(path)[1]
+
+
+def check_rollback_schema(path: Path) -> None:
+    # A failed write can leave incomplete lines or a truncated UTF-8 character.
+    # Only the version is relevant when restoring the previous known-good bytes.
+    try:
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            for binding in parse_stream(stream):
+                if binding.key == CONFIG_SCHEMA_KEY:
+                    _parse_config_schema_version(binding.value)
+    except FileNotFoundError:
+        return
+
+
+def _read_config_for_update(path: Path) -> tuple[list[Binding], dict[str, str]]:
+    # Another version may have replaced the file since startup. Validate
+    # the same contents we will rewrite, independent of process overrides.
+    bindings, values = _read_env_bindings(path)
+    _parse_config_schema_version(values.get(CONFIG_SCHEMA_KEY))
+    return bindings, values
 
 
 def read_user_config_values(config_path: Path | None = None) -> dict[str, str]:
@@ -369,15 +385,6 @@ _MANAGED_CONFIG_KEYS = frozenset(
         "APSCOUT_CHATLOG_PATH",
     }
 )
-
-
-def _unmanaged_config_lines(contents: str) -> list[str]:
-    """Preserve complete dotenv bindings, including unknown multiline values."""
-    return [
-        binding.original.string
-        for binding in parse_stream(StringIO(contents))
-        if binding.key not in _MANAGED_CONFIG_KEYS
-    ]
 
 
 @dataclass(frozen=True)
@@ -483,12 +490,16 @@ def save_config_values(
     with CONFIG_WRITE_LOCK:
         if target.is_file():
             try:
-                existing = target.read_text(encoding="utf-8")
+                bindings, _ = _read_config_for_update(target)
             except (OSError, UnicodeError) as exc:
                 raise ConfigError(
                     f"Could not read ApplicantScout config at {target}: {exc}"
                 ) from exc
-            lines.extend(_unmanaged_config_lines(existing))
+            lines.extend(
+                binding.original.string
+                for binding in bindings
+                if binding.key not in _MANAGED_CONFIG_KEYS
+            )
         atomic_write_text(target, "".join(lines), private=True)
         _record_config_write()
     return target
@@ -516,9 +527,9 @@ def save_discovered_screenshots_path(
                 return False
             raise ConfigError("No saved settings to update with the discovered WoW path")
         try:
-            contents = source.read_text(encoding="utf-8")
+            bindings, saved = _read_config_for_update(source)
             if expected_path is not None:
-                raw_path = _read_env_file(source).get("APSCOUT_SCREENSHOTS_PATH")
+                raw_path = saved.get("APSCOUT_SCREENSHOTS_PATH")
                 current_path = Path(raw_path.strip()) if raw_path and raw_path.strip() else None
                 # WHY: Settings may commit while discovery probes run. Check
                 # and replace under the same lock used by ordinary saves.
@@ -530,14 +541,14 @@ def save_discovered_screenshots_path(
             replacement = _env_line("APSCOUT_SCREENSHOTS_PATH", str(path))
             lines = []
             matched = False
-            for binding in parse_stream(StringIO(contents)):
+            for binding in bindings:
                 if binding.key == "APSCOUT_SCREENSHOTS_PATH":
                     lines.append(replacement)
                     matched = True
                 else:
                     lines.append(binding.original.string)
             if not matched:
-                if contents and not contents.endswith(("\n", "\r")):
+                if lines and not lines[-1].endswith(("\n", "\r")):
                     lines.append("\n")
                 lines.append(replacement)
             atomic_write_text(target, "".join(lines), private=True)
@@ -635,7 +646,8 @@ def load_config() -> Config:
         values = read_user_config_values()
         config_source_path = saved_config_source(config_path)
         config_generation = config_write_generation()
-    _parse_config_schema_version(_value(values, CONFIG_SCHEMA_KEY, ""))
+    _parse_config_schema_version(values.get(CONFIG_SCHEMA_KEY))
+    _parse_config_schema_version(os.environ.get(CONFIG_SCHEMA_KEY))
     client_id = _value(values, "WCL_CLIENT_ID")
     client_secret = _value(values, "WCL_CLIENT_SECRET")
     draft_client_id = _value(values, "APSCOUT_DRAFT_WCL_CLIENT_ID")

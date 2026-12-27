@@ -45,6 +45,7 @@ from .config import (
     _parse_bool_setting,
     _parse_cache_ttl_seconds,
     _record_config_write,
+    check_rollback_schema,
     config_write_generation,
     is_config_ready,
     load_config,
@@ -4456,6 +4457,9 @@ def _capture_persisted_config_snapshot(cfg: Config) -> _PersistedConfigSnapshot:
 
 def _restore_persisted_config_snapshot(snapshot: _PersistedConfigSnapshot) -> None:
     with CONFIG_WRITE_LOCK:
+        # A failed save must not roll back a newer format that we refused
+        # to write, even if the original snapshot had no file.
+        check_rollback_schema(snapshot.path)
         if snapshot.contents is None:
             try:
                 snapshot.path.unlink()
