@@ -94,7 +94,7 @@ def qr_cases() -> list[tuple[str, bytes, bytes, str]]:
 
 
 def render_cases(stage: Path, lua: Path, qrencode: Path) -> None:
-    from PIL import Image
+    from PySide6.QtGui import QImage
 
     script = stage / "render.lua"
     script.write_text(LUA_RENDER, encoding="utf-8")
@@ -113,12 +113,13 @@ def render_cases(stage: Path, lua: Path, qrencode: Path) -> None:
         for y, row in enumerate(rows):
             for x, cell in enumerate(row):
                 pixels[(y + 4) * width + x + 4] = 0 if cell == "1" else 255
-        image = Image.frombytes("L", (width, width), bytes(pixels))
+        image = QImage(pixels, width, width, width, QImage.Format.Format_Grayscale8)
         # Integer and fractional module sizes exercise actual scaled captures.
         for scale in (4, 3.5):
             filename = f"{name}-{scale}.png"
             size = round(width * scale)
-            image.resize((size, size), Image.Resampling.NEAREST).save(stage / filename)
+            require(image.scaled(size, size).save(str(stage / filename)),
+                    f"Could not render QR case {filename}")
             records.append({"name": f"{name}-{scale}", "image": filename,
                             "input_hex": payload.hex(), "expected_hex": expected.hex(), "behavior": behavior})
     (stage / "qr-cases.json").write_text(json.dumps(records), encoding="utf-8")
@@ -239,12 +240,17 @@ def child(stage: Path) -> dict[str, Any]:
     # WHY: bind the loader before wrapper.py creates any native function pointers.
     zbar_library.load = lambda: (zbar, [iconv])
     from pyzbar.pyzbar import decode, ZBarSymbol
-    from PIL import Image
+    from PySide6.QtGui import QImage
 
     decoded = []
     for case in json.loads((stage / "qr-cases.json").read_text(encoding="utf-8")):
-        with Image.open(stage / case["image"]) as image:
-            values = [item.data.hex() for item in decode(image, symbols=[ZBarSymbol.QRCODE])]
+        image = QImage(str(stage / case["image"])).convertToFormat(QImage.Format.Format_Grayscale8)
+        require(not image.isNull(), f"Could not read QR case {case['name']}")
+        # ZBar takes a packed buffer. Fractional scale can leave padding on every Qt row.
+        width, height = image.width(), image.height()
+        stride, pixels = image.bytesPerLine(), image.constBits()
+        packed = b"".join(pixels[i:i + width] for i in range(0, stride * height, stride))
+        values = [item.data.hex() for item in decode((packed, width, height), symbols=[ZBarSymbol.QRCODE])]
         require(values == [case["expected_hex"]], f"{case['name']}: QR output differs: {values}")
         decoded.append({"name": case["name"], "decoded_hex": values[0], "behavior": case["behavior"]})
     return {"passed": True, "loaded": {name: {"path": str(module_path(library._handle)),

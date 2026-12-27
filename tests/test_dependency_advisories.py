@@ -39,9 +39,9 @@ def test_constraints_reject_incomplete_or_ambiguous_inputs(tmp_path, contents):
 
 def test_constraints_preserve_exact_versions_and_normalize_names(tmp_path):
     path = tmp_path / "constraints.txt"
-    path.write_text("# release pins\nPillow==12.3.0\ntyping_extensions==4.16.0\n", encoding="utf-8")
+    path.write_text("# release pins\nDemo==12.3.0\ntyping_extensions==4.16.0\n", encoding="utf-8")
     assert [pin.label for pin in checker.read_pins(path)] == [
-        "pillow==12.3.0", "typing-extensions==4.16.0",
+        "demo==12.3.0", "typing-extensions==4.16.0",
     ]
 
 

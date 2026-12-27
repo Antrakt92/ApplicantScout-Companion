@@ -143,6 +143,7 @@ def test_build_and_test_only_modules_are_rejected_from_frozen_pyz(tmp_path: Path
                 str(tmp_path / "PYZ-00.pyz"),
                 [
                     ("applicant_scout", str(tmp_path / "app.py"), "PYMODULE"),
+                    ("PIL.Image", str(tmp_path / "Image.py"), "PYMODULE"),
                     ("numpy.testing", str(tmp_path / "numpy.py"), "PYMODULE"),
                     ("_pytest.outcomes", str(tmp_path / "pytest.py"), "PYMODULE"),
                 ],
@@ -153,7 +154,7 @@ def test_build_and_test_only_modules_are_rejected_from_frozen_pyz(tmp_path: Path
 
     with pytest.raises(
         FrozenRuntimeVerificationError,
-        match=r"build/test-only modules: _pytest, numpy",
+        match=r"build/test-only modules: _pytest, numpy, pil",
     ):
         verify_no_forbidden_modules(pyz)
 

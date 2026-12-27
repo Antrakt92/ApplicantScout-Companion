@@ -27,6 +27,7 @@ FORBIDDEN_FROZEN_MODULE_ROOTS = frozenset(
         "numpy",
         "packaging",
         "pefile",
+        "pil",
         "pip",
         "pluggy",
         "pygments",

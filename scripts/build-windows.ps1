@@ -420,6 +420,7 @@ function Invoke-PyInstaller {
             --exclude-module iniconfig `
             --exclude-module nodeenv `
             --exclude-module numpy `
+            --exclude-module PIL `
             --exclude-module packaging `
             --exclude-module pefile `
             --exclude-module pip `

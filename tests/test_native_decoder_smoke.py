@@ -168,7 +168,7 @@ def test_hung_child_times_out_and_cleans_stage(inputs, isolated_run, monkeypatch
 
 
 def test_render_uses_literal_arguments_and_validates_matrix(inputs, tmp_path, monkeypatch):
-    from PIL import Image
+    from PySide6.QtGui import QImage
 
     def generate(command, **kwargs):
         assert command[0] == str(inputs[3])
@@ -183,10 +183,11 @@ def test_render_uses_literal_arguments_and_validates_matrix(inputs, tmp_path, mo
     records = json.loads((tmp_path / "qr-cases.json").read_text())
     assert len(records) == 2
     assert records[0]["expected_hex"] == b"expected".hex()
-    with Image.open(tmp_path / records[0]["image"]) as image:
-        assert image.size == (40, 40)
-        assert image.getpixel((16, 16)) == 0
-        assert image.getpixel((20, 16)) == 255
+    for record, side, dark, light in zip(records, (40, 35), (16, 14), (20, 18), strict=True):
+        image = QImage(str(tmp_path / record["image"]))
+        assert (image.width(), image.height()) == (side, side)
+        assert image.pixelColor(dark, dark).red() == 0
+        assert image.pixelColor(light, dark).red() == 255
 
 
 @pytest.mark.parametrize("code,stdout", ((1, ""), (0, ""), (0, "12\n00\n"), (0, "111\n00\n")))
@@ -199,7 +200,7 @@ def test_bad_lua_output_fails(inputs, tmp_path, monkeypatch, code, stdout):
 
 
 def test_wire_fixtures_parse_as_real_snapshots_and_fragments():
-    from applicant_scout.screenshot import _try_parse_appscout_candidate
+    from applicant_scout.screenshot import Snapshot, _try_parse_appscout_candidate
 
     cases = smoke.qr_cases()
     wire_cases = [(name, bytes.fromhex(payload.decode())) for name, payload, _, _ in cases if name.startswith("aps-")]
@@ -210,6 +211,7 @@ def test_wire_fixtures_parse_as_real_snapshots_and_fragments():
         assert result is not None
     large, error = _try_parse_appscout_candidate(dict(wire_cases)["aps-large-cyrillic-hex"])
     assert error is None
+    assert isinstance(large, Snapshot)
     assert len(large.applicants) == 24
     assert large.applicants[0].name == "Игрок0-Гордунни"
 
@@ -233,8 +235,8 @@ def test_packaged_decoder_pair_matches_real_installed_baseline(pytestconfig):
     import importlib.metadata
 
     package = importlib.metadata.distribution("pyzbar")
-    iconv = Path(package.locate_file("pyzbar/libiconv.dll"))
-    zbar = Path(package.locate_file("pyzbar/libzbar-64.dll"))
+    iconv = Path(str(package.locate_file("pyzbar/libiconv.dll")))
+    zbar = Path(str(package.locate_file("pyzbar/libzbar-64.dll")))
     explicit_addon = pytestconfig.getoption("--native-addon-root")
     explicit_lua = pytestconfig.getoption("--native-lua51")
     addon = Path(explicit_addon) if explicit_addon else ROOT.parent / "ApplicantScout-Addon"

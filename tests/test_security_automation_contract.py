@@ -72,8 +72,24 @@ def test_security_policy_documents_python_and_lua_coverage_boundary():
     assert "ApplicantScout-Addon" in policy
 
 
+def test_screenshot_dependencies_do_not_require_pillow():
+    project = tomllib.loads(_read("pyproject.toml"))["project"]
+    requirements = [
+        *project["dependencies"],
+        *project["optional-dependencies"]["dev"],
+        *(
+            line for line in _read("constraints-release.txt").splitlines()
+            if line and not line.startswith("#")
+        ),
+    ]
+    for requirement in map(Requirement, requirements):
+        assert requirement.name.lower() != "pillow"
+        # pyzbar's optional command-line tools pull Pillow back in.
+        if requirement.name.lower() == "pyzbar":
+            assert "scripts" not in {extra.lower() for extra in requirement.extras}
+
+
 @pytest.mark.parametrize("package,safe_floor", [
-    ("pillow", Version("13.0.0")),
     ("certifi", Version("2026.10.19")),
 ])
 def test_runtime_requires_security_fixed_dependencies(package, safe_floor):

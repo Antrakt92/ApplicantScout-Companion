@@ -11,7 +11,7 @@ def _run_frozen_startup_probe() -> int:
     # Keep this path free of config, cache, logging, and single-instance state.
     # It must exercise the native components that normal imports leave lazy:
     # the Windows QPA plugin and zbar's actual scan entry point.
-    from PIL import Image
+    from PySide6.QtGui import QImage, QImageReader
     from PySide6.QtWidgets import QApplication
 
     from applicant_scout import __main__ as runtime_main
@@ -24,7 +24,12 @@ def _run_frozen_startup_probe() -> int:
     application = QApplication(["ApplicantScout", FROZEN_STARTUP_IMPORT_PROBE_ARG])
     try:
         application.processEvents()
-        if _decode_qr_symbols(Image.new("L", (32, 32), color=255)):
+        formats = {bytes(fmt.data()) for fmt in QImageReader.supportedImageFormats()}
+        if not {b"jpeg", b"png"} <= formats:
+            raise RuntimeError("The frozen app is missing a screenshot reader.")
+        blank = QImage(32, 32, QImage.Format.Format_Grayscale8)
+        blank.fill(255)
+        if _decode_qr_symbols(blank):
             raise RuntimeError("Blank QR decoder probe returned an unexpected symbol.")
     finally:
         application.quit()

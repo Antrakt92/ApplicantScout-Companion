@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
-from io import BytesIO
 from pathlib import Path
 import sys
 from typing import Literal
 
-from PIL import Image
+from PySide6.QtCore import QBuffer, QIODevice
+from PySide6.QtGui import QColor, QImage, QImageWriter, QPainter
 
 from applicant_scout.atomic_io import atomic_write_bytes
 
@@ -76,26 +76,28 @@ def _encode_public_visual(source: Path, export: PublicVisualExport) -> bytes:
     if not source.is_file():
         raise PublicVisualAssetError(f"Missing public visual source: {source}")
 
-    with Image.open(source) as image:
-        buffer = BytesIO()
-        if export.image_format == "JPEG":
-            rgba = image.convert("RGBA")
-            background = Image.new(
-                "RGBA",
-                rgba.size,
-                (*DEFAULT_JPEG_BACKGROUND, 255),
-            )
-            background.alpha_composite(rgba)
-            background.convert("RGB").save(
-                buffer,
-                format="JPEG",
-                quality=92,
-                optimize=True,
-            )
-            return buffer.getvalue()
-
-        image.convert("RGBA").save(buffer, format="PNG", optimize=True)
-        return buffer.getvalue()
+    image = QImage(str(source))
+    if image.isNull():
+        raise PublicVisualAssetError(f"Unreadable public visual source: {source}")
+    buffer = QBuffer()
+    if not buffer.open(QIODevice.OpenModeFlag.WriteOnly):
+        raise PublicVisualAssetError("Could not open public visual output buffer")
+    writer = QImageWriter(buffer, export.image_format.encode("ascii"))
+    if export.image_format == "JPEG":
+        background = QImage(image.size(), QImage.Format.Format_RGB32)
+        background.fill(QColor(*DEFAULT_JPEG_BACKGROUND))
+        with QPainter(background) as painter:
+            painter.drawImage(0, 0, image)
+        image = background
+        # Qt switches to 4:4:4 above 90. Keep the existing 4:2:0 web exports.
+        writer.setQuality(90)
+        writer.setOptimizedWrite(True)
+    else:
+        image = image.convertToFormat(QImage.Format.Format_RGBA8888)
+        writer.setCompression(100)
+    if not writer.write(image):
+        raise PublicVisualAssetError(f"Cannot export {source}: {writer.errorString()}")
+    return bytes(buffer.data().data())
 
 
 def export_public_visual_assets(
@@ -104,7 +106,7 @@ def export_public_visual_assets(
     companion_root: Path = REPO_ROOT,
     check: bool,
 ) -> list[Path]:
-    exported: list[Path] = []
+    pending: dict[Path, bytes] = {}
     mismatches: list[Path] = []
     _assert_addon_root(addon_root)
     for export in PUBLIC_VISUAL_EXPORTS:
@@ -115,8 +117,7 @@ def export_public_visual_assets(
             if not target.is_file() or target.read_bytes() != expected:
                 mismatches.append(target)
             continue
-        atomic_write_bytes(target, expected)
-        exported.append(target)
+        pending[target] = expected
 
     if mismatches:
         lines = "\n".join(str(path) for path in mismatches)
@@ -125,7 +126,10 @@ def export_public_visual_assets(
             "scripts\\export_public_visual_assets.py --addon-root <path>:\n"
             f"{lines}"
         )
-    return exported
+    # Validate all inputs before replacing any existing artwork.
+    for target, data in pending.items():
+        atomic_write_bytes(target, data)
+    return list(pending)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

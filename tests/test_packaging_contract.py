@@ -857,6 +857,7 @@ def test_frozen_build_isolates_dll_discovery_and_probes_real_startup_imports():
         "iniconfig",
         "nodeenv",
         "numpy",
+        "PIL",
         "packaging",
         "pluggy",
         "pygments",
@@ -888,7 +889,11 @@ def test_frozen_build_isolates_dll_discovery_and_probes_real_startup_imports():
         'QApplication(["ApplicantScout", FROZEN_STARTUP_IMPORT_PROBE_ARG])'
         in entrypoint
     )
-    assert '_decode_qr_symbols(Image.new("L", (32, 32), color=255))' in entrypoint
+    assert "QImageReader.supportedImageFormats()" in entrypoint
+    assert '{b"jpeg", b"png"} <= formats' in entrypoint
+    assert "blank = QImage(32, 32, QImage.Format.Format_Grayscale8)" in entrypoint
+    assert "blank.fill(255)" in entrypoint
+    assert "_decode_qr_symbols(blank)" in entrypoint
     assert "application.processEvents()" in entrypoint
     assert "application.quit()" in entrypoint
     assert "[InstallDelete]" not in inno_script
@@ -1438,7 +1443,6 @@ def test_release_build_uses_pinned_constraints():
         "PyInstaller",
         "pyinstaller-hooks-contrib",
         "pyzbar",
-        "Pillow",
         "httpx",
         "watchdog",
     ):

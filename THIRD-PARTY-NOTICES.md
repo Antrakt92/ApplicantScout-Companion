@@ -20,14 +20,13 @@ Missing-license placeholders are never accepted as release license coverage.
 | Component | Purpose | License surface |
 |---|---|---|
 | CPython | Embedded Python interpreter and standard library | Python Software Foundation License; shipped at `licenses/CPython/LICENSE.txt` |
-| PySide6-Essentials | Qt for Python bindings and Qt runtime for the desktop UI | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only, with component-specific Qt terms |
+| PySide6-Essentials | Qt for Python bindings, desktop UI and screenshot image loading | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only, with component-specific Qt terms |
 | shiboken6 | Qt for Python binding support | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only |
 | pyzbar | Python bindings for QR decoding | MIT |
 | ZBar 0.23.95 | Native Windows QR decoder | GNU LGPL 2.1 or later, with component notices |
 | MinGW-w64 / Winpthreads / GCC runtime | Runtime code linked into the ZBar DLL | Component-specific notices under `licenses/native/` |
 | libiconv | Character-set conversion used by ZBar | GNU Library GPL v2 or later |
 | Mesa / LLVM | Software OpenGL fallback supplied by Qt | MIT / University of Illinois NCSA and component notices |
-| Pillow | Image loading for screenshots | HPND-style Pillow license |
 | httpx / httpcore / anyio | HTTP client stack | BSD/MIT-style licenses |
 | certifi | CA certificate bundle | MPL-2.0 |
 | watchdog | Filesystem watcher | Apache-2.0 |

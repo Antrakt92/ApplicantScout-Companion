@@ -45,13 +45,14 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Optional
 
-from PIL import Image
+from PySide6.QtGui import QImage
 from PySide6.QtCore import QObject, Signal
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
 from . import log_throttle as _log_throttle
 from .atomic_io import atomic_write_text
+from .screenshot_image import read_screenshot as _read_screenshot
 from .qr_geometry import (
     _QR_RECOVERY_MIN_SIDE_PX,
     _QR_RECOVERY_QUIET_ZONES,
@@ -59,6 +60,7 @@ from .qr_geometry import (
     _render_normalized_qr,
     _sample_qr_recovery_candidate,
     _white_edge_extent,
+    zbar_pixels,
 )
 # Preserve the transport's existing import surface for consumers and CLI tools.
 from .snapshot_wire import (
@@ -255,7 +257,7 @@ class ScreenshotCleanupSummary:
 
 
 # ─── QR detection + payload extraction ──────────────────────────────────────
-def _decode_qr_symbols(img: Image.Image) -> list[bytes]:
+def _decode_qr_symbols(img: QImage) -> list[bytes]:
     try:
         global pyzbar_decode
         global ZBarSymbol
@@ -277,7 +279,7 @@ def _decode_qr_symbols(img: Image.Image) -> list[bytes]:
             ZBarSymbol = imported_symbol_type
 
         symbols = [symbol_type.QRCODE] if symbol_type is not None else None
-        results = decoder(img, symbols=symbols)
+        results = decoder(zbar_pixels(img), symbols=symbols)
     except QRDecoderUnavailable:
         raise
     except Exception as e:
@@ -290,7 +292,7 @@ def _has_appscout_symbol(payloads: list[bytes]) -> bool:
     return bool(_collect_appscout_qr_candidates(payloads))
 
 
-def _normalized_top_left_qr(img: Image.Image) -> Image.Image | None:
+def _normalized_top_left_qr(img: QImage) -> QImage | None:
     """Recover a QR whose fractional UI scale blurred module boundaries.
 
     ApplicantScout's historical renderer placed the QR flush with TOPLEFT and
@@ -303,73 +305,45 @@ def _normalized_top_left_qr(img: Image.Image) -> Image.Image | None:
     """
     # WHY: reject ordinary screenshots using only the measured edge pixels;
     # converting an entire 4K frame allocates work unrelated to QR recovery.
-    with img.crop((0, 0, img.width, min(2, img.height))) as edge:
-        with edge.convert("L") as gray_edge:
-            width = _white_edge_extent(gray_edge, horizontal=True)
+    gray = QImage.Format.Format_Grayscale8
+    width = _white_edge_extent(
+        img.copy(0, 0, img.width(), min(2, img.height())).convertToFormat(gray),
+        horizontal=True,
+    )
     if width is None:
         return None
-    with img.crop((0, 0, min(2, img.width), img.height)) as edge:
-        with edge.convert("L") as gray_edge:
-            height = _white_edge_extent(gray_edge, horizontal=False)
+    height = _white_edge_extent(
+        img.copy(0, 0, min(2, img.width()), img.height()).convertToFormat(gray),
+        horizontal=False,
+    )
     if height is None:
         return None
     side = min(width, height)
     if side < _QR_RECOVERY_MIN_SIDE_PX or abs(width - height) > max(2, side // 100):
         return None
-    with img.crop((0, 0, side, side)) as square_source:
-        gray = square_source.convert("L")
-    best: tuple[tuple[int, int, int], Image.Image] | None = None
-    try:
-        with gray.crop((0, 0, side, side)) as square:
-            # M3: versions iterate ascending, so the first zero-error
-            # (finder + timing) candidate is the global minimum — no later
-            # hypothesis can beat (0, version, quiet).
-            perfect = False
-            for version in _qr_recovery_candidate_versions(side):
-                for quiet in _QR_RECOVERY_QUIET_ZONES:
-                    candidate = _sample_qr_recovery_candidate(
-                        square,
-                        side=side,
-                        version=version,
-                        quiet=quiet,
-                    )
-                    if candidate is None:
-                        continue
-                    if best is None or candidate[0] < best[0]:
-                        if best is not None:
-                            best[1].close()
-                        best = candidate
-                        if best[0][0] == 0:
-                            perfect = True
-                            break
-                    else:
-                        candidate[1].close()
-                if perfect:
-                    break
-
-        if best is None:
-            return None
-        (_score, version, source_quiet), sampled = best
-        normalized = _render_normalized_qr(sampled)
-        _log.debug(
-            "normalised top-left QR candidate: version=%d source_quiet=%d side=%d",
-            version,
-            source_quiet,
-            side,
-        )
-        return normalized
-    finally:
-        if best is not None:
-            best[1].close()
-        gray.close()
+    versions = _qr_recovery_candidate_versions(side)
+    if not versions:
+        return None
+    square = img.copy(0, 0, side, side).convertToFormat(gray)
+    best: tuple[tuple[int, int, int], QImage] | None = None
+    for version in versions:
+        for quiet in _QR_RECOVERY_QUIET_ZONES:
+            candidate = _sample_qr_recovery_candidate(
+                square, side=side, version=version, quiet=quiet
+            )
+            if candidate is not None and (best is None or candidate[0] < best[0]):
+                best = candidate
+                # Versions and quiet zones are ordered. Nothing can beat zero.
+                if best[0][0] == 0:
+                    return _render_normalized_qr(best[1])
+    return _render_normalized_qr(best[1]) if best is not None else None
 
 
-def _recover_top_left_qr_symbols(img: Image.Image) -> tuple[list[bytes], bool]:
+def _recover_top_left_qr_symbols(img: QImage) -> tuple[list[bytes], bool]:
     normalized = _normalized_top_left_qr(img)
     if normalized is None:
         return [], False
-    with normalized:
-        payloads = _decode_qr_symbols(normalized)
+    payloads = _decode_qr_symbols(normalized)
     # Recovery is heuristic candidate discovery. Do not let geometry plus the
     # four-byte magic broaden the deletion boundary: only return a symbol after
     # the complete APS1 parser (including CRC and fragment validation) accepts
@@ -391,7 +365,7 @@ def _recover_top_left_qr_symbols(img: Image.Image) -> tuple[list[bytes], bool]:
 
 
 def _recover_top_left_qr_symbols_with_diagnostics(
-    img: Image.Image,
+    img: QImage,
     diagnostics: _QRScanDiagnostics | None,
 ) -> list[bytes]:
     recovered_payloads, suspected = _recover_top_left_qr_symbols(img)
@@ -417,54 +391,48 @@ def _iter_qr_symbol_data_batches(
     callers can continue to the full-image batch and recover from a stale/corrupt
     QR in the crop while a valid moved/debug QR exists elsewhere in the screenshot.
     """
-    # Context-managed Image.open: PIL keeps a lazy file handle until pixel
-    # access. If pyzbar_decode raises before the bitmap is materialised
-    # (corrupt image, library bug), bare `Image.open(...)` leaks the handle —
-    # subsequent `path.unlink()` in `_on_new_file` then PermissionErrors on
-    # Windows (file in use). With-block guarantees release on every exit path.
     try:
-        with Image.open(image_path) as img:
-            width, height = img.size
-            crop_width = min(QR_SCAN_CROP_PX, width)
-            crop_height = min(QR_SCAN_CROP_PX, height)
-            if crop_width < width or crop_height < height:
-                # WHY: ApplicantScout keeps the transport QR at TOPLEFT during
-                # normal sessions. Scanning a 720px crop avoids a full-screen
-                # zbar pass on 1440p/4K screenshots; fallback preserves manual
-                # /apscout qrmove positions and future non-default layouts.
-                with img.crop((0, 0, crop_width, crop_height)) as cropped:
-                    payloads = _decode_qr_symbols(cropped)
-                if _has_appscout_symbol(payloads):
-                    yield payloads
-                    full_payloads = _decode_qr_symbols(img)
-                    if full_payloads:
-                        yield full_payloads
-                    return
-                recovered_payloads = _recover_top_left_qr_symbols_with_diagnostics(
-                    img,
-                    diagnostics,
-                )
-                if recovered_payloads:
-                    yield recovered_payloads
-                    return
+        img = _read_screenshot(image_path)
+        width, height = img.width(), img.height()
+        crop_width = min(QR_SCAN_CROP_PX, width)
+        crop_height = min(QR_SCAN_CROP_PX, height)
+        if crop_width < width or crop_height < height:
+            # WHY: ApplicantScout keeps the transport QR at TOPLEFT during
+            # normal sessions. Scanning a 720px crop avoids a full-screen
+            # zbar pass on 1440p/4K screenshots; fallback preserves manual
+            # /apscout qrmove positions and future non-default layouts.
+            payloads = _decode_qr_symbols(img.copy(0, 0, crop_width, crop_height))
+            if _has_appscout_symbol(payloads):
+                yield payloads
                 full_payloads = _decode_qr_symbols(img)
                 if full_payloads:
                     yield full_payloads
                 return
-            payloads = _decode_qr_symbols(img)
-            if payloads:
-                yield payloads
-            if not _has_appscout_symbol(payloads):
-                recovered_payloads = _recover_top_left_qr_symbols_with_diagnostics(
-                    img,
-                    diagnostics,
-                )
-                if recovered_payloads:
-                    yield recovered_payloads
+            recovered_payloads = _recover_top_left_qr_symbols_with_diagnostics(
+                img,
+                diagnostics,
+            )
+            if recovered_payloads:
+                yield recovered_payloads
+                return
+            full_payloads = _decode_qr_symbols(img)
+            if full_payloads:
+                yield full_payloads
+            return
+        payloads = _decode_qr_symbols(img)
+        if payloads:
+            yield payloads
+        if not _has_appscout_symbol(payloads):
+            recovered_payloads = _recover_top_left_qr_symbols_with_diagnostics(
+                img,
+                diagnostics,
+            )
+            if recovered_payloads:
+                yield recovered_payloads
     except (QRDecoderUnavailable, QRScanFailed):
         raise
     except Exception as e:  # noqa: BLE001 - oversized/corrupt images must surface as scan failure
-        _log.debug("Image.open failed %s: %s", image_path.name, e)
+        _log.debug("Screenshot read failed %s: %s", image_path.name, e)
         raise QRScanFailed(f"could not read screenshot image: {e}") from e
 
 

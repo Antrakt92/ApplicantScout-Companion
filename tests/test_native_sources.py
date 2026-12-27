@@ -339,7 +339,7 @@ def test_recorded_excluded_runtime_still_requires_hash_match(evidence, tmp_path,
 
 
 def test_payload_does_not_claim_coverage_of_other_packages(evidence, tmp_path, payload):
-    for relative in ("PIL/new.dll", "python313.dll", "PySide6/data.txt"):
+    for relative in ("other_package/new.dll", "python313.dll", "PySide6/data.txt"):
         path = payload / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"outside the native-source scope")

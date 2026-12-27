@@ -250,7 +250,6 @@ def test_repository_release_dependencies_collect_without_placeholders(tmp_path: 
         "anyio",
         "httpcore",
         "httpx",
-        "pillow",
         "pyinstaller",
         "pyside6-essentials",
         "shiboken6",
@@ -269,6 +268,7 @@ def test_repository_release_dependencies_collect_without_placeholders(tmp_path: 
         "nodeenv",
         "numpy",
         "packaging",
+        "pillow",
         "pluggy",
         "pygments",
         "pyright",
@@ -299,7 +299,7 @@ def test_frozen_module_toc_maps_only_installed_distribution_roots(
         repr(
             [
                 ("typing_extensions", "C:/runtime/typing_extensions.py", "PYMODULE"),
-                ("PIL.Image", "C:/runtime/PIL/Image.py", "PYMODULE"),
+                ("dotenv.parser", "C:/runtime/dotenv/parser.py", "PYMODULE"),
                 ("pathlib", "C:/Python/Lib/pathlib.py", "PYMODULE"),
             ]
         ),
@@ -309,12 +309,12 @@ def test_frozen_module_toc_maps_only_installed_distribution_roots(
         "scripts.collect_dependency_licenses.metadata.packages_distributions",
         lambda: {
             "typing_extensions": ["typing_extensions"],
-            "PIL": ["Pillow"],
+            "dotenv": ["python-dotenv"],
         },
     )
 
     assert frozen_distribution_names_from_toc(toc) == [
-        "pillow",
+        "python-dotenv",
         "typing-extensions",
     ]
 

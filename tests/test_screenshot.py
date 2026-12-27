@@ -19,8 +19,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image, ImageDraw
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage
 from watchdog import events as watchdog_events
 
 import applicant_scout.screenshot as screenshot_mod
@@ -40,6 +40,7 @@ from applicant_scout.screenshot import (
     _parse_payload,
     _try_parse_appscout_payload,
 )
+from support.qr_image import screenshot_canvas, synthetic_recovery_qr
 from support.snapshot_builders import (
     FIXTURES,
     LUA_GOLDEN_STEM,
@@ -404,8 +405,17 @@ def _fragment_with_source(
     )
 
 
-def _write_blank_image(path: Path) -> None:
-    Image.new("L", (4, 4), 255).save(path)
+def _write_blank_image(path: Path, width: int = 4, height: int = 4) -> None:
+    image = QImage(width, height, QImage.Format.Format_Grayscale8)
+    image.fill(Qt.GlobalColor.white)
+    assert image.save(str(path))
+
+
+def _decoded_size(frame: tuple[bytes, int, int]) -> tuple[int, int]:
+    pixels, width, height = frame
+    # Qt pads rows to a four-byte boundary, zbar requires packed rows.
+    assert len(pixels) == width * height
+    return width, height
 
 
 def _write_fractionally_scaled_qr_candidate(path: Path) -> None:
@@ -436,17 +446,15 @@ def _write_fractionally_scaled_qr_candidate(path: Path) -> None:
             if (y, x) not in reserved:
                 matrix[y][x] = ((x * 17 + y * 31 + x * y) % 11) < 5
 
-    source = Image.new("L", (modules + 2 * quiet, modules + 2 * quiet), 255)
-    pixels = source.load()
-    assert pixels is not None
+    side = modules + 2 * quiet
+    source = QImage(side, side, QImage.Format.Format_Grayscale8)
+    source.fill(Qt.GlobalColor.white)
     for y, row in enumerate(matrix):
         for x, dark in enumerate(row):
             if dark:
-                pixels[x + quiet, y + quiet] = 0
-    fractional = source.resize((771, 771), resample=Image.Resampling.NEAREST)
-    screenshot = Image.new("RGB", (1200, 900), (20, 50, 90))
-    screenshot.paste(fractional, (0, 0))
-    screenshot.save(path, quality=80)
+                source.setPixelColor(x + quiet, y + quiet, Qt.GlobalColor.black)
+    screenshot = screenshot_canvas(1200, 900, source.scaled(771, 771))
+    assert screenshot.save(str(path), quality=80)
 
 
 # ─── v2: multi-member group (the bug we're fixing) ──────────────────────────
@@ -2091,12 +2099,12 @@ def test_decode_screenshot_uses_top_left_crop_before_full_image(
     tmp_path: Path,
 ):
     image_path = tmp_path / "large_qr.jpg"
-    Image.new("RGB", (1280, 720), "white").save(image_path)
+    _write_blank_image(image_path, 1280, 720)
     raw_payload = _wrap_payload(_build_body([]))
     calls: list[tuple[int, int]] = []
 
     def fake_decode(img, symbols=None):
-        calls.append(img.size)
+        calls.append(_decoded_size(img))
         return [SimpleNamespace(data=raw_payload)]
 
     monkeypatch.setattr(screenshot_mod, "pyzbar_decode", fake_decode)
@@ -2113,12 +2121,12 @@ def test_decode_screenshot_falls_back_to_full_image_when_crop_has_no_appscout_qr
     tmp_path: Path,
 ):
     image_path = tmp_path / "moved_qr.jpg"
-    Image.new("RGB", (1280, 720), "white").save(image_path)
+    _write_blank_image(image_path, 1280, 720)
     raw_payload = _wrap_payload(_build_body([]))
     calls: list[tuple[int, int]] = []
 
     def fake_decode(img, symbols=None):
-        calls.append(img.size)
+        calls.append(_decoded_size(img))
         if len(calls) == 1:
             return [SimpleNamespace(data=b"https://example.invalid")]
         return [SimpleNamespace(data=raw_payload)]
@@ -2142,8 +2150,8 @@ def test_decode_screenshot_recovers_fractionally_scaled_top_left_qr(
     calls: list[tuple[int, int]] = []
 
     def fake_decode(img, symbols=None):
-        calls.append(img.size)
-        if img.size == ((133 + 8) * 4, (133 + 8) * 4):
+        calls.append(_decoded_size(img))
+        if calls[-1] == ((133 + 8) * 4, (133 + 8) * 4):
             return [SimpleNamespace(data=raw_payload.hex().upper().encode("ascii"))]
         return []
 
@@ -2167,7 +2175,7 @@ def test_fractional_qr_recovery_does_not_claim_foreign_payload(
     _write_fractionally_scaled_qr_candidate(image_path)
 
     def fake_decode(img, symbols=None):
-        if img.size == ((133 + 8) * 4, (133 + 8) * 4):
+        if _decoded_size(img) == ((133 + 8) * 4, (133 + 8) * 4):
             return [SimpleNamespace(data=b"https://example.invalid")]
         return []
 
@@ -2190,7 +2198,7 @@ def test_fractional_qr_recovery_preserves_corrupt_aps1_candidate(
     corrupt_payload[-1] ^= 0xFF
 
     def fake_decode(img, symbols=None):
-        if img.size == ((133 + 8) * 4, (133 + 8) * 4):
+        if _decoded_size(img) == ((133 + 8) * 4, (133 + 8) * 4):
             return [SimpleNamespace(data=bytes(corrupt_payload))]
         return []
 
@@ -2336,7 +2344,7 @@ def test_decode_screenshot_falls_back_to_full_image_when_crop_has_corrupt_appsco
     monkeypatch, tmp_path: Path
 ):
     image_path = tmp_path / "crop_corrupt_full_valid.png"
-    Image.new("L", (1000, 1000), 255).save(image_path)
+    _write_blank_image(image_path, 1000, 1000)
     corrupt_crop = bytearray(_wrap_payload(_build_body([])))
     corrupt_crop[-1] ^= 0xFF
     full_payload = _wrap_payload(
@@ -2359,8 +2367,8 @@ def test_decode_screenshot_falls_back_to_full_image_when_crop_has_corrupt_appsco
     seen_sizes: list[tuple[int, int]] = []
 
     def fake_decode(img, symbols=None):
-        seen_sizes.append(img.size)
-        if img.size == (screenshot_mod.QR_SCAN_CROP_PX, screenshot_mod.QR_SCAN_CROP_PX):
+        seen_sizes.append(_decoded_size(img))
+        if seen_sizes[-1] == (screenshot_mod.QR_SCAN_CROP_PX, screenshot_mod.QR_SCAN_CROP_PX):
             return [SimpleNamespace(data=bytes(corrupt_crop))]
         return [SimpleNamespace(data=full_payload)]
 
@@ -2639,6 +2647,26 @@ def test_shared_work_claim_distinguishes_reused_filename_by_precise_stat(
     second.release()
 
 
+@pytest.mark.parametrize("width", [4, 5, 6, 7])
+def test_decode_qr_symbols_removes_scanline_padding(monkeypatch, width):
+    height = 3
+    source = QImage(width, height, QImage.Format.Format_Grayscale8)
+    expected = bytes(range(width * height))
+    stride = source.bytesPerLine()
+    pixels = source.bits()
+    pixels[:] = b"\xff" * len(pixels)
+    for row in range(height):
+        offset = row * stride
+        pixels[offset:offset + width] = expected[row * width:(row + 1) * width]
+
+    def decode(frame, symbols=None):
+        assert frame == (expected, width, height)
+        return [SimpleNamespace(data=b"packed")]
+
+    monkeypatch.setattr(screenshot_mod, "pyzbar_decode", decode)
+    assert screenshot_mod._decode_qr_symbols(source) == [b"packed"]
+
+
 def test_decode_qr_symbols_surfaces_lazy_import_failure(
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -2654,7 +2682,7 @@ def test_decode_qr_symbols_surfaces_lazy_import_failure(
     monkeypatch.setattr("builtins.__import__", fail_pyzbar_import)
 
     with pytest.raises(screenshot_mod.QRDecoderUnavailable, match="zbar missing"):
-        screenshot_mod._decode_qr_symbols(Image.new("RGB", (1, 1)))
+        screenshot_mod._decode_qr_symbols(screenshot_canvas(1, 1))
 
 
 def test_decode_result_marks_transient_zbar_failure_as_incomplete_scan(
@@ -2682,15 +2710,13 @@ def test_iter_qr_batches_converts_oversized_header_to_scan_failed(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ):
-    from PIL.Image import DecompressionBombError
-
     image_path = tmp_path / "WoWScrnShot_oversized.jpg"
     image_path.write_bytes(b"x")
 
     def bomb(_path: Path):
-        raise DecompressionBombError("Image size exceeds limit")
+        raise OSError("Image size exceeds limit")
 
-    monkeypatch.setattr(screenshot_mod.Image, "open", bomb)
+    monkeypatch.setattr(screenshot_mod, "_read_screenshot", bomb)
 
     with pytest.raises(
         screenshot_mod.QRScanFailed, match="could not read screenshot image"
@@ -5048,7 +5074,7 @@ def test_backlog_marker_parser_exception_suppresses_older_snapshot(
     now = 1_000.0
     newest = tmp_path / "WoWScrnShot_0001.jpg"
     older = tmp_path / "WoWScrnShot_9999.jpg"
-    _write_blank_image(newest)
+    _write_blank_image(newest, 5, 4)
     _write_blank_image(older)
     os.utime(newest, (now, now))
     os.utime(older, (now - 5.0, now - 5.0))
@@ -5078,8 +5104,7 @@ def test_backlog_marker_parser_exception_suppresses_older_snapshot(
     monkeypatch.setattr(screenshot_mod.time, "time", lambda: now)
 
     def fake_decode(img, symbols=None):
-        filename = Path(getattr(img, "filename", "")).name
-        payload = newest_payload if filename == newest.name else older_payload
+        payload = newest_payload if _decoded_size(img) == (5, 4) else older_payload
         return [SimpleNamespace(data=payload)]
 
     monkeypatch.setattr(screenshot_mod, "pyzbar_decode", fake_decode)
@@ -6278,52 +6303,6 @@ def test_watcher_retries_replacement_created_during_snapshot_callback(
     assert image_path.read_bytes() == b"replacement-manual-screenshot"
 
 
-def _synthetic_recovery_qr(version: int, module_px: int = 6, quiet: int = 4):
-    modules = 17 + 4 * version
-    total = (modules + 2 * quiet) * module_px
-    img = Image.new("L", (total, total), 255)
-    draw = ImageDraw.Draw(img)
-
-    def finder(cx: int, cy: int) -> None:
-        for y in range(7):
-            for x in range(7):
-                if x in (0, 6) or y in (0, 6) or (2 <= x <= 4 and 2 <= y <= 4):
-                    draw.rectangle(
-                        [
-                            (cx + x) * module_px,
-                            (cy + y) * module_px,
-                            (cx + x + 1) * module_px - 1,
-                            (cy + y + 1) * module_px - 1,
-                        ],
-                        fill=0,
-                    )
-
-    finder(quiet, quiet)
-    finder(quiet + modules - 7, quiet)
-    finder(quiet, quiet + modules - 7)
-    for index in range(8, modules - 8):
-        if index % 2 == 0:
-            draw.rectangle(
-                [
-                    (quiet + index) * module_px,
-                    (quiet + 6) * module_px,
-                    (quiet + index + 1) * module_px - 1,
-                    (quiet + 7) * module_px - 1,
-                ],
-                fill=0,
-            )
-            draw.rectangle(
-                [
-                    (quiet + 6) * module_px,
-                    (quiet + index) * module_px,
-                    (quiet + 7) * module_px - 1,
-                    (quiet + index + 1) * module_px - 1,
-                ],
-                fill=0,
-            )
-    return img
-
-
 def test_qr_recovery_narrows_versions_by_measured_side():
     versions = list(screenshot_mod._qr_recovery_candidate_versions(390))
     assert 10 in versions
@@ -6343,9 +6322,8 @@ def test_qr_recovery_perfect_score_exits_early(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
         screenshot_mod, "_sample_qr_recovery_candidate", counting
     )
-    with _synthetic_recovery_qr(10) as img:
-        with screenshot_mod._normalized_top_left_qr(img) as recovered:
-            assert recovered is not None
+    recovered = screenshot_mod._normalized_top_left_qr(synthetic_recovery_qr(10))
+    assert recovered is not None and not recovered.isNull()
     assert 0 < len(calls) < 120
 
 

@@ -32,7 +32,7 @@ Each recorded binary matched the file owned by its installed wheel.
 `importlib.metadata` identified the owning distribution for each file.
 Only the Essentials distribution and Shiboken are required. The PySide6
 meta-package, Addons, PDF and WebEngine distributions are excluded from the
-release environment and payload; no Qt PDF DLL or image plugin is shipped.
+release environment and payload. The Qt PDF DLL and PDF image plugin are excluded.
 The bundled `opengl32sw.dll` contains Mesa 11.2.2 and LLVM 3.6.2 version
 strings. The manifest assigns that DLL to a separate source record.
 PyInstaller's generic QtGui hook would also collect the unused Qt Virtual
@@ -53,8 +53,8 @@ either. No byte-identical rebuild is claimed.
 
 The packaged Microsoft C/C++ runtime DLLs are excluded by exact path from
 this native-source inventory and checked separately by the frozen-runtime
-verifier. The checker only covers `PySide6/`, `shiboken6/` and `pyzbar/`;
-Pillow and other native Python dependencies remain outside that inventory.
+verifier. The checker covers `PySide6/`, `shiboken6/` and `pyzbar/`, including
+the Qt image format plugins in `PySide6/plugins/imageformats/`.
 Run both checks from the repository root:
 
 ```powershell

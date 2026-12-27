@@ -160,14 +160,10 @@ See [Qt source and build evidence](https://github.com/Antrakt92/ApplicantScout-C
 for the Qt and Qt for Python source archives, installed wheel byte mapping and
 known build limits. The software OpenGL library is a separate Mesa/LLVM build.
 
-## Pillow 13.0.0: accepted native-provenance gap
-
-Pillow is a pinned release dependency (`Pillow==13.0.0`) used for screenshot
-image loading, but its Windows wheel native modules (`PIL/*.pyd`, bundling
-upstream codec builds) have no entry in
-`packaging/native-source-provenance.json`: the original wheel file is not
-retained, so wheel bytes and upstream source-archive hashes cannot be verified
-offline, and frozen-payload coverage is limited to the `PySide6`, `shiboken6` and `pyzbar`
-scopes. License attribution is recorded in `THIRD-PARTY-NOTICES.md`. This gap
-is accepted for development builds; full Pillow native provenance remains open
-release-hardening work.
+Qt reads JPEG and PNG screenshots. The companion decodes TGA pixels into a
+Qt image directly to support files without a footer and run-length encoding.
+The [native source inventory](https://github.com/Antrakt92/ApplicantScout-Companion/blob/main/packaging/native-source-provenance.json)
+includes the Qt plugins under `PySide6/plugins/imageformats/`.
+Keep the base `pyzbar` package for QR decoding. Its optional `scripts` extra
+installs a separate image library for command-line tools the companion does
+not use.

@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import math
-from typing import Any, cast
 
-from PIL import Image
+from PySide6.QtGui import QImage, QPainter
 
 
 _QR_RECOVERY_WHITE_THRESHOLD = 220
@@ -27,17 +26,17 @@ _QR_RECOVERY_MIN_MODULE_PX = 2.0
 _QR_RECOVERY_MAX_MODULE_PX = 10.0
 
 
-def _white_edge_extent(img: Image.Image, *, horizontal: bool) -> int | None:
+def _white_edge_extent(img: QImage, *, horizontal: bool) -> int | None:
     """Measure a white square flush with the image's top-left corner."""
-    major = img.width if horizontal else img.height
-    cross = min(2, img.height if horizontal else img.width)
+    major = img.width() if horizontal else img.height()
+    cross = min(2, img.height() if horizontal else img.width())
     if major < _QR_RECOVERY_MIN_SIDE_PX or cross <= 0:
         return None
 
     def edge_is_white(index: int) -> bool:
         for offset in range(cross):
             point = (index, offset) if horizontal else (offset, index)
-            if cast(int, img.getpixel(point)) < _QR_RECOVERY_WHITE_THRESHOLD:
+            if (img.pixel(*point) & 255) < _QR_RECOVERY_WHITE_THRESHOLD:
                 return False
         return True
 
@@ -55,7 +54,7 @@ def _white_edge_extent(img: Image.Image, *, horizontal: bool) -> int | None:
 
 
 def _finder_pattern_errors(
-    pixels: Any,
+    pixels: QImage,
     *,
     row: int,
     column: int,
@@ -68,13 +67,13 @@ def _finder_pattern_errors(
                 y in (0, last) or x in (0, last) or (2 <= y <= 4 and 2 <= x <= 4)
             )
             actual_dark = (
-                cast(int, pixels[column + x, row + y]) < _QR_RECOVERY_BLACK_THRESHOLD
+                (pixels.pixel(column + x, row + y) & 255) < _QR_RECOVERY_BLACK_THRESHOLD
             )
             errors += actual_dark != expected_dark
     return errors
 
 
-def _timing_pattern_errors(pixels: Any, modules: int) -> int:
+def _timing_pattern_errors(pixels: QImage, modules: int) -> int:
     errors = 0
     timing_index = _QR_FINDER_MODULES - 1
     for index in range(
@@ -83,79 +82,73 @@ def _timing_pattern_errors(pixels: Any, modules: int) -> int:
     ):
         expected_dark = index % 2 == 0
         errors += (
-            cast(int, pixels[index, timing_index]) < _QR_RECOVERY_BLACK_THRESHOLD
+            (pixels.pixel(index, timing_index) & 255) < _QR_RECOVERY_BLACK_THRESHOLD
         ) != expected_dark
         errors += (
-            cast(int, pixels[timing_index, index]) < _QR_RECOVERY_BLACK_THRESHOLD
+            (pixels.pixel(timing_index, index) & 255) < _QR_RECOVERY_BLACK_THRESHOLD
         ) != expected_dark
     return errors
 
 
 def _sample_qr_recovery_candidate(
-    square: Image.Image,
+    square: QImage,
     *,
     side: int,
     version: int,
     quiet: int,
-) -> tuple[tuple[int, int, int], Image.Image] | None:
+) -> tuple[tuple[int, int, int], QImage] | None:
     modules = _QR_MODULES_BASE + _QR_MODULES_PER_VERSION * version
     total = modules + 2 * quiet
     module_px = side / total
     if not _QR_RECOVERY_MIN_MODULE_PX <= module_px <= _QR_RECOVERY_MAX_MODULE_PX:
         return None
 
-    with square.resize(
-        (total, total),
-        resample=Image.Resampling.NEAREST,
-    ) as sampled_total:
-        sampled = sampled_total.crop((quiet, quiet, quiet + modules, quiet + modules))
-
-    accepted = False
-    try:
-        pixels = sampled.load()
-        assert pixels is not None
-        finder_errors = _finder_pattern_errors(pixels, row=0, column=0)
-        if finder_errors > _QR_RECOVERY_MAX_FINDER_ERRORS:
-            return None
-        finder_errors += _finder_pattern_errors(
-            pixels,
-            row=0,
-            column=modules - _QR_FINDER_MODULES,
-        )
-        if finder_errors > _QR_RECOVERY_MAX_FINDER_ERRORS:
-            return None
-        finder_errors += _finder_pattern_errors(
-            pixels,
-            row=modules - _QR_FINDER_MODULES,
-            column=0,
-        )
-        if finder_errors > _QR_RECOVERY_MAX_FINDER_ERRORS:
-            return None
-        timing_errors = _timing_pattern_errors(pixels, modules)
-        if timing_errors > _QR_RECOVERY_MAX_TIMING_ERRORS:
-            return None
-        accepted = True
-        return (finder_errors + timing_errors, version, quiet), sampled
-    finally:
-        if not accepted:
-            sampled.close()
-
-
-def _render_normalized_qr(sampled: Image.Image) -> Image.Image:
-    modules = sampled.width
-    render_px = _QR_RECOVERY_RENDER_MODULE_PX
-    quiet_px = _QR_STANDARD_QUIET_MODULES * render_px
-    total_modules = modules + 2 * _QR_STANDARD_QUIET_MODULES
-    normalized = Image.new(
-        "L",
-        (total_modules * render_px, total_modules * render_px),
-        255,
+    sampled = square.scaled(total, total).copy(quiet, quiet, modules, modules)
+    finder_errors = _finder_pattern_errors(sampled, row=0, column=0)
+    if finder_errors > _QR_RECOVERY_MAX_FINDER_ERRORS:
+        return None
+    finder_errors += _finder_pattern_errors(
+        sampled,
+        row=0,
+        column=modules - _QR_FINDER_MODULES,
     )
-    with sampled.resize(
-        (modules * render_px, modules * render_px),
-        resample=Image.Resampling.NEAREST,
-    ) as rendered_modules:
-        normalized.paste(rendered_modules, (quiet_px, quiet_px))
+    if finder_errors > _QR_RECOVERY_MAX_FINDER_ERRORS:
+        return None
+    finder_errors += _finder_pattern_errors(
+        sampled,
+        row=modules - _QR_FINDER_MODULES,
+        column=0,
+    )
+    if finder_errors > _QR_RECOVERY_MAX_FINDER_ERRORS:
+        return None
+    timing_errors = _timing_pattern_errors(sampled, modules)
+    if timing_errors > _QR_RECOVERY_MAX_TIMING_ERRORS:
+        return None
+    return (finder_errors + timing_errors, version, quiet), sampled
+
+
+def zbar_pixels(img: QImage) -> tuple[bytes, int, int]:
+    """Pack grayscale scanlines without Qt's four-byte row alignment."""
+    gray = img.convertToFormat(QImage.Format.Format_Grayscale8)
+    if gray.isNull():
+        raise ValueError("Cannot decode an empty image")
+    width, height = gray.width(), gray.height()
+    data = gray.constBits()
+    stride = gray.bytesPerLine()
+    if stride == width:
+        return bytes(data), width, height
+    rows = (data[y * stride:y * stride + width] for y in range(height))
+    return b"".join(rows), width, height
+
+
+def _render_normalized_qr(sampled: QImage) -> QImage:
+    side = sampled.width() * _QR_RECOVERY_RENDER_MODULE_PX
+    margin = _QR_STANDARD_QUIET_MODULES * _QR_RECOVERY_RENDER_MODULE_PX
+    total = side + 2 * margin
+    normalized = QImage(total, total, QImage.Format.Format_Grayscale8)
+    normalized.fill(255)
+    with QPainter(normalized) as painter:
+        painter.drawImage(margin, margin, sampled.scaled(side, side))
     return normalized
 
 

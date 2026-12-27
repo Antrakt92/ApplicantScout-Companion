@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from PIL import Image
+from PySide6.QtGui import QColor, QImage, QImageReader
 
 from scripts.export_public_visual_assets import (
     PUBLIC_VISUAL_EXPORTS,
@@ -14,10 +14,11 @@ def _write_source_images(companion_root) -> None:
     visual_root = companion_root / "docs" / "visual"
     visual_root.mkdir(parents=True)
     for export in PUBLIC_VISUAL_EXPORTS:
-        image = Image.new("RGBA", (3, 2), (12, 18, 28, 0))
-        image.putpixel((0, 0), (255, 80, 20, 255))
-        image.putpixel((1, 0), (20, 220, 120, 128))
-        image.save(visual_root / export.source_relative.name)
+        image = QImage(3, 2, QImage.Format.Format_RGBA8888)
+        image.fill(QColor(12, 18, 28, 0))
+        image.setPixelColor(0, 0, QColor(255, 80, 20, 255))
+        image.setPixelColor(1, 0, QColor(20, 220, 120, 128))
+        assert image.save(str(visual_root / export.source_relative.name))
 
 
 def _write_addon_markers(addon_root) -> None:
@@ -65,14 +66,16 @@ def test_public_visual_export_writes_jpeg_rgb_and_png_alpha(tmp_path):
 
     jpeg_path = addon_root / "docs" / "visual" / "applicantscout-curseforge-mplus-overlay.jpg"
     png_path = addon_root / "docs" / "visual" / "applicantscout-overlay-alpha.png"
-    with Image.open(jpeg_path) as image:
-        assert image.format == "JPEG"
-        assert image.mode == "RGB"
-        assert image.size == (3, 2)
-    with Image.open(png_path) as image:
-        assert image.format == "PNG"
-        assert image.mode == "RGBA"
-        assert image.getextrema()[3][0] == 0
+    assert QImageReader(str(jpeg_path)).format().data() == b"jpeg"
+    jpeg = QImage(str(jpeg_path))
+    assert not jpeg.hasAlphaChannel()
+    assert not jpeg.isGrayscale()
+    assert (jpeg.width(), jpeg.height()) == (3, 2)
+    assert QImageReader(str(png_path)).format().data() == b"png"
+    png = QImage(str(png_path))
+    assert png.hasAlphaChannel()
+    assert png.pixelColor(1, 0).getRgb() == (20, 220, 120, 128)
+    assert png.pixelColor(2, 0).getRgb() == (12, 18, 28, 0)
 
 
 def test_public_visual_export_check_detects_stale_targets(tmp_path):
@@ -103,6 +106,22 @@ def test_public_visual_export_check_detects_stale_targets(tmp_path):
             companion_root=companion_root,
             check=True,
         )
+
+
+def test_corrupt_last_fixture_does_not_replace_first_export(tmp_path):
+    companion_root = tmp_path / "companion"
+    addon_root = tmp_path / "addon"
+    _write_source_images(companion_root)
+    _write_addon_markers(addon_root)
+    target = addon_root / PUBLIC_VISUAL_EXPORTS[0].target_relative
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"previous")
+    (companion_root / PUBLIC_VISUAL_EXPORTS[-1].source_relative).write_bytes(b"broken")
+
+    with pytest.raises(PublicVisualAssetError, match="Unreadable"):
+        export_public_visual_assets(addon_root, companion_root=companion_root, check=False)
+    assert target.read_bytes() == b"previous"
+    assert not (addon_root / PUBLIC_VISUAL_EXPORTS[1].target_relative).exists()
 
 
 def test_public_visual_export_rejects_non_addon_root_without_writing(tmp_path):
