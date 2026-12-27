@@ -16,6 +16,7 @@ from typing import Any, ParamSpec, TypeVar
 
 from .atomic_io import atomic_write_text
 from .producer_identity import (
+    ProducerIdentity,
     normalize_producer_identity,
     producer_identities_conflict,
 )
@@ -244,22 +245,17 @@ def _saved_content_producer_context(
     }
 
 
+def _producer_identity(context: dict[str, Any] | None) -> ProducerIdentity:
+    if context is None:
+        return "", "", None
+    return normalize_producer_identity(context.get("player_name"), context.get("region_id"))
+
+
 def _producer_contexts_conflict(
     left: dict[str, Any] | None,
     right: dict[str, Any] | None,
 ) -> bool:
-    if left is None or right is None:
-        return False
-    return producer_identities_conflict(
-        normalize_producer_identity(
-            left.get("player_name"),
-            left.get("region_id"),
-        ),
-        normalize_producer_identity(
-            right.get("player_name"),
-            right.get("region_id"),
-        ),
-    )
+    return producer_identities_conflict(_producer_identity(left), _producer_identity(right))
 
 
 def is_persistable_live_snapshot(snap: Snapshot) -> bool:
@@ -828,15 +824,23 @@ class LiveSnapshotCacheWriter:
         if latest.kind == "clear_if_producer_differs":
             if latest.content == operation.content:
                 return None
-            conflicts = _producer_contexts_conflict(
-                latest.content,
-                operation.content,
-            )
-            return (
-                _PendingLiveSnapshotCacheOperation("clear", operation.source_id)
-                if conflicts
-                else operation
-            )
+            # A later partial capture must not weaken an earlier check
+            # against the on-disk producer. A placeholder proves nothing,
+            # and compatible names can carry complementary realm/region data.
+            previous = _producer_identity(latest.content)
+            incoming = _producer_identity(operation.content)
+            if producer_identities_conflict(previous, incoming):
+                return _PendingLiveSnapshotCacheOperation("clear", operation.source_id)
+            if not incoming[0] or operation.content is None:
+                return None
+            if not previous[0] or latest.content is None:
+                return operation
+            merged = operation.content.copy()
+            if not incoming[1]:
+                merged["player_name"] = latest.content["player_name"]
+            if not incoming[2]:
+                merged["region_id"] = latest.content["region_id"]
+            return replace(operation, content=merged)
         return operation
 
     def _is_recent_duplicate_locked(

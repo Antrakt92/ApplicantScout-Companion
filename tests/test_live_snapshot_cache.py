@@ -276,6 +276,7 @@ def test_partial_snapshot_from_new_player_cannot_preserve_old_player_cache(tmp_p
         source_id=source_id,
         now=100.0,
     )
+    assert original.version is not None
     partial = replace(
         original,
         version=replace(original.version, player_name="Alt-Realm"),
@@ -450,6 +451,7 @@ def test_applicant_partial_preserves_only_same_listing_cache_context(tmp_path):
     assert restored is not None
     assert restored.saved_at == 100.0
 
+    assert original.listing is not None
     changed_listing = replace(original.listing, key_level=15)
     changed_context = replace(same_context, listing=changed_listing)
 
@@ -1192,6 +1194,42 @@ def test_live_snapshot_writer_producer_checks_cannot_restore_older_producer(
 
     assert writer.flush()
     assert load_live_snapshot(tmp_path, now=121.0) is None
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "keep"),
+    [
+        (("Alt-Realm", 3), ("?", 3), False),
+        (("Host-Other", 3), ("Host", 3), False),
+        (("Host-Realm", 1), ("Host-Realm", 0), False),
+        (("Host-Other", 0), ("Host", 3), False),
+        (("Host", 1), ("Host-Realm", 0), False),
+        (("Host-Realm", 0), ("Host", 3), True),
+        (("?", 1), ("Host-Realm", 3), True),
+    ],
+)
+def test_deferred_producer_checks_preserve_known_identity_fields(
+    tmp_path, first, second, keep,
+):
+    disk = _live_snapshot()
+    assert disk.version is not None
+    assert save_live_snapshot(tmp_path, disk, now=100.0)
+    writer = LiveSnapshotCacheWriter(
+        tmp_path, defer_saves=True, save_debounce_seconds=60.0,
+    )
+    for now, (name, region) in enumerate((first, second), 101):
+        writer.submit(
+            Snapshot(
+                listing=None,
+                version=replace(disk.version, player_name=name, region_id=region),
+                lfg_unavailable=True,
+                applicants_unavailable=True,
+                roster_unavailable=True,
+            ),
+            now=now,
+        )
+    assert writer.flush()
+    assert (load_live_snapshot(tmp_path, now=103.0) is not None) is keep
 
 
 def test_live_snapshot_writer_repeated_same_context_check_preserves_disk_cache(
