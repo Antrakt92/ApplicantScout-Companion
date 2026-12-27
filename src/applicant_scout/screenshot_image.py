@@ -25,19 +25,53 @@ def _read_exact(stream: QFile, count: int) -> bytes:
     return data
 
 
+def _tga_pixel_end(stream: QFile) -> int:
+    """Keep the TGA 2.0 footer and optional metadata out of the pixel stream."""
+    end = stream.size()
+    start = stream.pos()
+    if end - start < 26:
+        return end
+    if not stream.seek(end - 26):
+        raise ValueError("Incomplete TGA footer")
+    footer = _read_exact(stream, 26)
+    if not stream.seek(start):
+        raise ValueError("Incomplete TGA screenshot")
+    if footer[8:] != b"TRUEVISION-XFILE.\x00":
+        return end
+    extension, developer = struct.unpack_from("<II", footer)
+    return min(end - 26, extension or end, developer or end)
+
+
 def _tga_pixels(stream: QFile, count: int, step: int, rle: bool) -> bytes | bytearray:
+    remaining = _tga_pixel_end(stream) - stream.pos()
     if not rle:
+        if remaining < count * step:
+            raise ValueError("Incomplete TGA screenshot")
         return _read_exact(stream, count * step)
+    # Avoid crossing the Qt/Python boundary twice per run. Retain at most
+    # one partial packet across blocks, including packets spanning rows.
+    max_packet = 1 + 128 * step
+    block = b""
+    offset = 0
     pixels = bytearray()
     while count:
-        packet = _read_exact(stream, 1)[0]
+        if remaining > 0 and len(block) - offset < max_packet:
+            size = min(65536, remaining)
+            block = block[offset:] + _read_exact(stream, size)
+            remaining -= size
+            offset = 0
+        if offset == len(block):
+            raise ValueError("Incomplete TGA screenshot")
+        packet = block[offset]
+        offset += 1
         length = (packet & 127) + 1
         if length > count:
             raise ValueError("Invalid TGA run length")
-        if packet & 128:
-            pixels.extend(_read_exact(stream, step) * length)
-        else:
-            pixels.extend(_read_exact(stream, step * length))
+        end = offset + (step if packet & 128 else step * length)
+        if end > len(block):
+            raise ValueError("Incomplete TGA screenshot")
+        pixels.extend(block[offset:end] * (length if packet & 128 else 1))
+        offset = end
         count -= length
     return pixels
 

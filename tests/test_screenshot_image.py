@@ -45,6 +45,42 @@ def test_invalid_tga_does_not_yield_partial_frame(tmp_path, payload):
     assert path.read_bytes() == payload
 
 
+@pytest.mark.parametrize("kind", [2, 10])
+@pytest.mark.parametrize("metadata", ["footer", "extension", "developer"])
+@pytest.mark.parametrize("missing", [False, True])
+def test_tga_metadata_cannot_complete_a_short_pixel_packet(tmp_path, kind, metadata, missing):
+    path = tmp_path / "WoWScrnShot_123.tga"
+    pixels = bytes(range(15 if missing else 18))
+    data = _header(kind, 24) + (b"\x05" if kind == 10 else b"") + pixels
+    extension = len(data) if metadata == "extension" else 0
+    developer = len(data) if metadata == "developer" else 0
+    extra = bytes(495) if extension else bytes(4) if developer else b""
+    footer = struct.pack("<II", extension, developer) + b"TRUEVISION-XFILE.\x00"
+    path.write_bytes(data + extra + footer)
+    if missing:
+        with pytest.raises(ValueError, match="Incomplete TGA"):
+            read_screenshot(path)
+    else:
+        assert read_screenshot(path).pixelColor(2, 1).getRgb() == (17, 16, 15, 255)
+
+
+@pytest.mark.parametrize("depth", [8, 24, 32])
+def test_tga_mixed_packets_cross_multiple_read_blocks(tmp_path, depth):
+    path = tmp_path / "WoWScrnShot_123.tga"
+    step = depth // 8
+    raw = b"".join(bytes([value]) * step for value in range(128))
+    repeated = b"\xc8" * step
+    packet = b"\x7f" + raw + b"\x82" + repeated
+    header = _header(11 if depth == 8 else 10, depth, width=131, height=1040)
+    path.write_bytes(header + packet * 1040)
+    assert zbar_pixels(read_screenshot(path)) == (
+        (bytes(range(128)) + b"\xc8" * 3) * 1040, 131, 1040
+    )
+    path.write_bytes(header + (packet * 1040)[:-1])
+    with pytest.raises(ValueError, match="Incomplete TGA"):
+        read_screenshot(path)
+
+
 def test_incomplete_jpeg_can_be_retried(tmp_path):
     path = tmp_path / "Снимок.jpg"
     image = QImage(17, 7, QImage.Format.Format_RGB32)
