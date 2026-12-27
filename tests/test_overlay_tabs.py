@@ -674,6 +674,23 @@ def test_applicant_title_and_tab_count_group_applications_not_member_rows(
     assert win._title_bar.title_label.text() == "M+ Applicants +10 (2)"
 
 
+@pytest.mark.parametrize("direction", ["up", "down"])
+def test_target_key_step_button_has_room_for_its_glyph(qtbot, tmp_path, direction):
+    from PySide6.QtWidgets import QStyle, QStyleOptionButton
+
+    win = _window(tmp_path, qtbot, AppState())
+    bar = win._tab_bar
+    bar.set_target_key_visible(True)
+    button = bar._key_up_button if direction == "up" else bar._key_down_button
+    button.ensurePolished()
+    option = QStyleOptionButton()
+    button.initStyleOption(option)
+    content = button.style().subElementRect(
+        QStyle.SubElement.SE_PushButtonContents, option, button
+    )
+    assert content.width() >= button.fontMetrics().horizontalAdvance(button.text())
+
+
 def test_party_tab_role_filter_hides_individual_rows(qtbot, tmp_path):
     state = AppState()
     state.party_members["host-realm"] = _member("host-realm", "Host-Realm", "TANK")

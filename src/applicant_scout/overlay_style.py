@@ -62,7 +62,8 @@ STYLESHEET = """
     background-color: rgba(13, 15, 21, 218);
     border-bottom: 1px solid rgba(67, 56, 43, 185);
 }
-#sourceTabBar QPushButton {
+/* Tab padding clips the signs on the smaller nested key buttons. */
+#sourceTabBar > QPushButton {
     color: #bdb9b2;
     background-color: rgba(31, 34, 43, 205);
     border: 1px solid rgba(82, 80, 78, 175);
