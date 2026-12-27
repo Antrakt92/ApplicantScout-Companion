@@ -784,6 +784,11 @@ def _ranking_alias_payload(char: dict, alias: str) -> dict:
             f"Malformed WCL response: {alias}.ranks is not a list",
             error_kind=WCL_ERROR_MALFORMED,
         )
+    if enc_data.get("error") not in (None, ""):
+        raise WCLApiError(
+            f"Malformed WCL response: {alias}.error is unexpected",
+            error_kind=WCL_ERROR_MALFORMED,
+        )
     return enc_data
 
 
@@ -1961,7 +1966,8 @@ class _CacheSaveSnapshot:
 # v10 = raid summary coverage is retained; M+ best/median share a dungeon population.
 # v11 = explicit empty/contradictory summary rows cannot certify raid aggregates.
 # v12 = independently ordered difficulty proofs survive narrow/broad cache projection.
-_CACHE_VERSION = 12
+# v13 = prior encounter results may have accepted ranks alongside provider errors.
+_CACHE_VERSION = 13
 
 
 def _quarantine_corrupt_file(path: Path) -> Path | None:
@@ -2164,17 +2170,9 @@ class CharacterCache:
             # H4: prune expired entries from the raw payload first — no
             # _CacheEntry construction (and no asdict-shaped validation cost)
             # for entries that cannot survive anyway.
-            fetched_at = v.get("fetched_at")
-            if (
-                isinstance(fetched_at, bool)
-                or not isinstance(fetched_at, (int, float))
-                or _safe_nonnegative_finite_float(fetched_at) is None
-            ):
-                _log.debug("Discarding corrupt cache entry for key=%s", k)
-                continue
             if not _entry_is_fresh_raw(
                 k,
-                float(fetched_at),
+                v.get("fetched_at"),
                 now=now,
                 ttl_seconds=self._ttl_seconds,
                 not_found_ttl_seconds=self._not_found_ttl_seconds(),

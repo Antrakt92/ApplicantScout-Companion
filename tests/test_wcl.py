@@ -4280,6 +4280,11 @@ def test_fetch_character_raid_boss_details_rejects_missing_enabled_alias():
         ("bad", "raid_m_nz_ilvl is not an object"),
         ({"ranks": None}, "raid_m_nz_ilvl.ranks is not a list"),
         ({"ranks": "bad"}, "raid_m_nz_ilvl.ranks is not a list"),
+        ({"error": "Provider failure", "ranks": []}, "raid_m_nz_ilvl.error is unexpected"),
+        (
+            {"error": "Provider failure", "ranks": [{"spec": "Arms", "rankPercent": 95}]},
+            "raid_m_nz_ilvl.error is unexpected",
+        ),
     ],
 )
 def test_fetch_character_raid_boss_details_rejects_malformed_enabled_alias(
@@ -4356,6 +4361,14 @@ def test_fetch_character_raid_boss_details_graphql_error_precedes_missing_detail
         ({}, "af.ranks is missing"),
         ({"ranks": None}, "af.ranks is not a list"),
         ({"ranks": "bad"}, "af.ranks is not a list"),
+        ({"error": "Provider failure", "ranks": []}, "af.error is unexpected"),
+        (
+            {
+                "error": "Provider failure",
+                "ranks": [{"spec": "Arms", "rankPercent": 95, "bracketData": 10}],
+            },
+            "af.error is unexpected",
+        ),
     ],
 )
 def test_fetch_character_ranks_rejects_malformed_mplus_alias_payload(
@@ -5494,11 +5507,15 @@ def test_cache_store_put_and_get_round_trip_exact_scope():
     assert candidates == (entry,)
 
 
-def test_cache_store_get_ignores_expired_entry():
+@pytest.mark.parametrize(
+    "fetched_at",
+    [pytest.param(1.0, id="expired"), pytest.param(10**400, id="oversized-integer")],
+)
+def test_cache_store_get_ignores_stale_or_invalid_entry(fetched_at):
     prefs = _raid_only_prefs()
     prefix = "EU:ravencrest:name:71:DPS"
     entries = {
-        f"{prefix}:{prefs.cache_key()}": _store_entry(time.time() - 99_999.0),
+        f"{prefix}:{prefs.cache_key()}": _store_entry(fetched_at),
     }
 
     negative, candidates = wcl_store_mod.cache_get(

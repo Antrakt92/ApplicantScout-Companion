@@ -7,13 +7,13 @@ CharacterCache; quota/auth-retry paths in WCLClient are untouched.
 
 from __future__ import annotations
 
-import math
 import time
 from dataclasses import dataclass, replace
 
 from .constants import CURRENT_RAID_ENCOUNTERS
 from .metric_preferences import DEFAULT_METRIC_PREFERENCES, MetricPreferences
 from .wcl_availability import METRIC_SCOPES, RAID_DETAIL_SCOPES, normalize_availability
+from .wcl_performance import _safe_nonnegative_finite_float
 
 
 @dataclass
@@ -259,29 +259,24 @@ _COVERING_METRIC_SCOPE_KEYS = {
 }
 
 
-def _valid_fetched_at(value: object) -> float | None:
-    """Return finite non-negative fetched_at seconds, None for corrupt values."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    result = float(value)
-    if not math.isfinite(result) or result < 0.0:
-        return None
-    return result
-
-
 def _ttl_for_key(key: str, *, ttl_seconds: float, not_found_ttl_seconds: float) -> float:
     return not_found_ttl_seconds if key.startswith("nf:") else ttl_seconds
 
 
 def _entry_is_fresh_raw(
     key: str,
-    fetched_at: float,
+    fetched_at: object,
     *,
     now: float,
     ttl_seconds: float,
     not_found_ttl_seconds: float,
 ) -> bool:
-    age = now - fetched_at
+    if not isinstance(fetched_at, (int, float)):
+        return False
+    timestamp = _safe_nonnegative_finite_float(fetched_at)
+    if timestamp is None:
+        return False
+    age = now - timestamp
     if age < 0:
         return False
     return age <= _ttl_for_key(
@@ -297,12 +292,9 @@ def _entry_is_fresh(
     ttl_seconds: float,
     not_found_ttl_seconds: float,
 ) -> bool:
-    fetched_at = _valid_fetched_at(entry.fetched_at)
-    if fetched_at is None:
-        return False
     return _entry_is_fresh_raw(
         key,
-        fetched_at,
+        entry.fetched_at,
         now=now,
         ttl_seconds=ttl_seconds,
         not_found_ttl_seconds=not_found_ttl_seconds,
