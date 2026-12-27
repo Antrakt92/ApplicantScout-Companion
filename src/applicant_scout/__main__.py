@@ -4033,11 +4033,7 @@ def _replace_screenshots_runtime(
             retire_source = getattr(machine, "retire_screenshot_source", None)
             if callable(retire_source):
                 retire_source()
-            getattr(
-                window,
-                "note_restored_snapshot_expired",
-                lambda: None,
-            )()
+            window.note_screenshot_source_changed()
 
     watcher = _replace_screenshot_watcher(
         current_watcher,

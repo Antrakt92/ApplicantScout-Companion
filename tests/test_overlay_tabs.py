@@ -2888,3 +2888,48 @@ def test_party_paint_does_not_count_hidden_time(qtbot, tmp_path):
     win.collapse_to_launcher()
     win.on_roster_changed()
     assert win._times.render_start is None
+
+
+@pytest.mark.parametrize("change_folder", [False, True])
+def test_live_folder_change_scopes_diagnostics_to_current_source(
+    qtbot, tmp_path, change_folder
+):
+    from applicant_scout import __main__ as runtime
+    from applicant_scout.screenshot import SnapshotSource
+
+    state = AppState()
+    win = _window(tmp_path, qtbot, state)
+    machine = StateMachine(state)
+    gate = runtime._WatcherSignalGate()
+
+    def replace_watcher(previous, name):
+        return runtime._replace_screenshots_runtime(
+            previous, tmp_path / name / "Screenshots", machine, win,
+            lambda *_args: None, cache_dir=tmp_path / "cache",
+            signal_gate=gate, stop_runner=lambda callback: callback(),
+        )
+
+    watcher = replace_watcher(None, "A")
+    try:
+        win.note_decode(Snapshot(
+            listing=None, version=None, roster_unavailable=True,
+            source=SnapshotSource(1, "old.jpg", 1, stable_wait=.1, decode_elapsed=.2),
+        ))
+        win.note_decode_failed("old.jpg", "read failed")
+        win.note_screenshot_cleanup_status("old folder warning")
+        win.set_update_available("9.0.0")
+        watcher = replace_watcher(watcher, "B" if change_folder else "A")
+        status = win._diagnostic_status()
+        assert win._pending_app_update_version == "9.0.0"
+        if change_folder:
+            assert status["Last successful QR"] == "No live QR yet"
+            assert "first QR" in status["Addon transport"]
+            assert "old" not in win._health_label.toolTip()
+            assert win._times.decode_elapsed is None
+            assert not win._last_decode_roster_unavailable
+        else:
+            assert "QR read failed" in status["Addon transport"]
+            assert win._times.decode_elapsed == .2
+            assert win._last_decode_roster_unavailable
+    finally:
+        watcher.stop()

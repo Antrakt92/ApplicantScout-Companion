@@ -9552,7 +9552,7 @@ class _SourceTransitionWindow:
     def restored_snapshot_listing_pending(self) -> bool:
         return True
 
-    def note_restored_snapshot_expired(self) -> None:
+    def note_screenshot_source_changed(self) -> None:
         self.restore_pending = False
         self.restore_expired_calls += 1
 

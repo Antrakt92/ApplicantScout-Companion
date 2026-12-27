@@ -5486,6 +5486,19 @@ class OverlayWindow(QMainWindow):
         self._restored_roster_pending = True
         self._restored_snapshot_saved_at = saved_at
         self._restored_snapshot_deadline = now + max(0.0, grace_seconds)
+        self._reset_capture_status()
+        self._refresh_health_label()
+
+    def note_screenshot_source_changed(self) -> None:
+        """A new Screenshots folder has no evidence from the previous client."""
+        self._reset_capture_status()
+        self.note_restored_snapshot_expired()
+        self._update_quota_polling()
+
+    def _reset_capture_status(self) -> None:
+        self._addon_version_warning = None
+        self._wire_version_rejects = 0
+        self._screenshot_cleanup_warning = ""
         self._last_decode_time = None
         self._times = PipelineTimes()
         self._last_decode_failed_time = None
@@ -5496,7 +5509,6 @@ class OverlayWindow(QMainWindow):
         self._last_decode_roster_unavailable = False
         self._tab_bar.set_applicant_count_stale(False)
         self._tab_bar.set_party_count_stale(False)
-        self._refresh_health_label()
 
     def restored_snapshot_pending(self) -> bool:
         return (
