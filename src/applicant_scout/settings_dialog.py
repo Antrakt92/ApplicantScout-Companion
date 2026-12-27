@@ -898,6 +898,7 @@ class SettingsDialog(QDialog):
         self._update_in_progress = False
         self._cache_action_in_progress = False
         self._credential_test_in_progress = False
+        self._credential_success_waiting_for_path: str | None = None
         self.start_button: QPushButton | None = None
         self.setup_quit_button: QPushButton | None = None
         self._credential_tester = credential_tester
@@ -1693,6 +1694,7 @@ class SettingsDialog(QDialog):
             assert self._last_update_progress is not None
             self._render_installing_button(self._last_update_progress)
         if in_progress:
+            self._credential_success_waiting_for_path = None
             self._autosave_timer.stop()
         self._refresh_settings_interaction_state()
         if in_progress:
@@ -1796,11 +1798,11 @@ class SettingsDialog(QDialog):
             self.raid_mythic_check,
             self.sync_with_wow_check,
             self.support_button,
-            self.test_button,
             self.more_actions_button,
             self.close_button,
         ):
             widget.setEnabled(enabled)
+        self.test_button.setEnabled(enabled and not self._credential_test_in_progress)
         for widget in (self.start_button, self.setup_quit_button):
             if widget is not None:
                 widget.setEnabled(enabled)
@@ -1939,6 +1941,10 @@ class SettingsDialog(QDialog):
             # must leave new edits pending if the test result becomes stale.
             self._set_status(WCL_CREDENTIAL_TEST_BUSY_MESSAGE, error=True)
             return False
+        if self._credential_success_waiting_for_path is not None:
+            # A cache reset or update would disable the validation callback.
+            self._set_status(SCREENSHOTS_VALIDATION_PENDING_MESSAGE, warning=True)
+            return False
         if not self._autosave_timer.isActive():
             if require_screenshots_ready:
                 # An unrelated autosave can succeed with the previous path
@@ -2074,8 +2080,8 @@ class SettingsDialog(QDialog):
             self.client_id_edit,
             self.client_secret_edit,
         ):
-            edit.textChanged.connect(self._schedule_values_changed)
-        self.region_combo.currentTextChanged.connect(self._schedule_values_changed)
+            edit.textChanged.connect(self._credentials_changed)
+        self.region_combo.currentTextChanged.connect(self._credentials_changed)
         self.sync_with_wow_check.toggled.connect(self._schedule_values_changed)
         for checkbox in (
             self.raid_normal_check,
@@ -2084,6 +2090,10 @@ class SettingsDialog(QDialog):
             self.mplus_check,
         ):
             checkbox.toggled.connect(self._handle_metric_checkbox_toggled)
+
+    def _credentials_changed(self) -> None:
+        self._credential_success_waiting_for_path = None
+        self._schedule_values_changed()
 
     def _schedule_values_changed(self) -> None:
         self._autosave_timer.start()
@@ -2186,6 +2196,7 @@ class SettingsDialog(QDialog):
         require_before_save: bool = False,
     ) -> None:
         self._pending_screenshots_warning_path = raw_path
+        self._credential_success_waiting_for_path = None
         self._screenshots_validation_generation += 1
         self._screenshots_validation_started_generation = None
         self._screenshots_validation_ready_generation = None
@@ -2435,11 +2446,17 @@ class SettingsDialog(QDialog):
         self._screenshots_warning_path = raw.path
         self._screenshots_warning_text = raw.warning
         self._screenshots_validation_ready_generation = raw.generation
+        success = self._credential_success_waiting_for_path
+        self._credential_success_waiting_for_path = None
         if raw.warning is None:
             # M3: only a clean probe result is safe to pin unrelated saves to.
             self._last_ready_screenshots_path = raw.path
         # Keep the result for the next save without replacing an active action's status.
         if not self._settings_interactions_enabled():
+            return
+        if success is not None and raw.warning is None:
+            self._set_status(success)
+            self._apply_tested_credentials(self.values(), success)
             return
         current = self.status_label.text()
         if raw.warning:
@@ -2609,13 +2626,24 @@ class SettingsDialog(QDialog):
             return
         raw.button.setEnabled(True)
         if not raw.error and isinstance(raw.success_payload, SettingsValues):
-            current = self.values()
-            error = self._hard_validation_error(current)
-            if error is not None:
-                self._set_status(error, error=True)
-                return
-            self._autosave_timer.stop()
-            self.credentialsValidated.emit(current)
+            self._apply_tested_credentials(self.values(), raw.message)
+
+    def _apply_tested_credentials(self, current: SettingsValues, message: str) -> None:
+        error = self._hard_validation_error(current)
+        if error == SCREENSHOTS_VALIDATION_PENDING_MESSAGE:
+            # Only credentialsValidated promotes a draft. Resume after this
+            # probe unless the user changes credentials, region or folder.
+            self._credential_success_waiting_for_path = message
+            self._set_status(error, warning=True)
+            return
+        if error is not None:
+            self._set_status(error, error=True)
+            return
+        self._autosave_timer.stop()
+        self._screenshots_validation_waiting_autosave = False
+        self._last_values_apply_succeeded = True
+        self._last_emitted_values = current
+        self.credentialsValidated.emit(current)
 
     def _show_wcl_setup_example(self) -> None:
         # M2: modeless show() so the overlay stays interactive; the pixmap is
@@ -2800,6 +2828,9 @@ class SettingsDialog(QDialog):
                 self.screenshots_edit.setText(selected)
 
     def _test_credentials(self) -> None:
+        if self._credential_test_in_progress:
+            return
+        self._credential_success_waiting_for_path = None
         if self._credential_tester is None:
             self._set_status(
                 "Credential test is unavailable (no tester configured).", error=True

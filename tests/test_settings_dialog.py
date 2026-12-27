@@ -3043,6 +3043,93 @@ def test_settings_dialog_successful_wcl_test_stops_pending_autosave(
     assert autosaved == []
 
 
+@pytest.mark.parametrize(
+    "change", ["none", "sync", "region", "secret", "id", "path", "invalid", "cache", "retry"]
+)
+def test_wcl_success_during_pending_folder_probe(qtbot, tmp_path, monkeypatch, change):
+    cache_calls = []
+    dialog = SettingsDialog(
+        _cfg(tmp_path),
+        credential_tester=lambda *_args: "credentials ok",
+        clear_cache=lambda: cache_calls.append(True) or "ok",
+    )
+    qtbot.addWidget(dialog)
+    monkeypatch.setattr(settings_mod, "QProcess", FakeProbeProcess)
+    validated = []
+    saved = []
+    dialog.credentialsValidated.connect(validated.append)
+    dialog.valuesChanged.connect(saved.append)
+    dialog._autosave_timer.setInterval(5000)
+    dialog.show()
+    dialog.client_id_edit.setText("replacement")
+    dialog.screenshots_edit.setText(str(tmp_path / "new" / "_retail_" / "Screenshots"))
+    try:
+        qtbot.mouseClick(dialog.test_button, Qt.MouseButton.LeftButton)
+        qtbot.waitUntil(lambda: not dialog._credential_test_in_progress)
+        assert validated == []
+        assert dialog.status_label.text() == settings_mod.SCREENSHOTS_VALIDATION_PENDING_MESSAGE
+        if change == "sync":
+            dialog.sync_with_wow_check.toggle()
+        elif change == "cache":
+            dialog.cache_action.trigger()
+            assert not dialog._cache_action_in_progress
+            assert not cache_calls
+        elif change == "retry":
+            def reject(*_args):
+                raise ValueError("failed")
+
+            dialog._credential_tester = reject
+            dialog.test_button.click()
+            qtbot.waitUntil(lambda: not dialog._credential_test_in_progress)
+        elif change == "id":
+            dialog.client_id_edit.setText("different")
+        elif change == "region":
+            dialog.region_combo.setCurrentText("US")
+        elif change == "secret":
+            dialog.client_secret_edit.setText("untested")
+        elif change == "path":
+            dialog.screenshots_edit.setText(str(tmp_path / "other" / "_retail_" / "Screenshots"))
+        warning = "Screenshots folder warning: invalid path." if change == "invalid" else None
+        result = settings_mod._ScreenshotsValidationResult(
+            dialog._screenshots_validation_generation, dialog.screenshots_edit.text(), warning
+        )
+        dialog._finish_screenshots_validation(result)
+        dialog._finish_screenshots_validation(result)
+        if change in ("none", "sync", "cache"):
+            assert validated == [dialog.values()]
+            assert dialog.prepare_quit()
+            assert saved == []
+        else:
+            assert not validated
+    finally:
+        dialog._cancel_screenshots_validation_process()
+
+
+def test_settings_refresh_cannot_restart_running_test(qtbot, tmp_path):
+    release = threading.Event()
+    calls = []
+
+    def tester(*_args):
+        calls.append(True)
+        assert release.wait(ASYNC_TEST_BLOCK_TIMEOUT)
+        return "ok"
+
+    dialog = SettingsDialog(_cfg(tmp_path), credential_tester=tester)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    try:
+        dialog.test_button.click()
+        qtbot.waitUntil(lambda: bool(calls))
+        dialog.set_update_in_progress(False)
+        assert not dialog.test_button.isEnabled()
+        dialog.test_button.click()
+    finally:
+        release.set()
+        qtbot.waitUntil(lambda: not dialog._credential_test_in_progress)
+    assert calls == [True]
+    assert dialog.test_button.isEnabled()
+
+
 def test_settings_dialog_ignores_stale_credentials_test_result(
     qtbot, tmp_path: Path
 ):
