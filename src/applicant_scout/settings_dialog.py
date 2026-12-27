@@ -1845,6 +1845,15 @@ class SettingsDialog(QDialog):
         super().reject()
 
     def keyPressEvent(self, event) -> None:  # type: ignore[override]
+        if (
+            not self._first_run
+            and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+            and isinstance(self.focusWidget(), QLineEdit)
+        ):
+            # Qt otherwise promotes the first button (the WCL link) to default.
+            self.flush_pending_values()
+            event.accept()
+            return
         if not self._first_run and event.key() == Qt.Key.Key_Escape:
             # Match the close button's save/quit policy when no tray is available.
             self.close()
@@ -1926,7 +1935,8 @@ class SettingsDialog(QDialog):
             self._set_status(CACHE_RESET_BUSY_MESSAGE, error=True)
             return False
         if self._credential_test_in_progress:
-            self._autosave_timer.stop()
+            # Editing stays enabled during the test. A blocked update or quit
+            # must leave new edits pending if the test result becomes stale.
             self._set_status(WCL_CREDENTIAL_TEST_BUSY_MESSAGE, error=True)
             return False
         if not self._autosave_timer.isActive():
@@ -2190,6 +2200,9 @@ class SettingsDialog(QDialog):
             self._screenshots_validation_waiting_autosave = False
             self._screenshots_warning_path = ""
             self._screenshots_warning_text = None
+            # An explicit clear is valid without a probe. A subsequent pending
+            # selection must not resurrect the previous folder on another save.
+            self._last_ready_screenshots_path = ""
             self._screenshots_validation_ready_generation = (
                 self._screenshots_validation_generation
             )

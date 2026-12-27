@@ -4551,7 +4551,8 @@ class _CoalescedSettingsApplier(QObject):
         self._runner = runner
         self._lock = threading.Lock()
         self._generation = 0
-        self._pending: tuple[int, object, bool] | None = None
+        self._pending_promotion: tuple[int, object] | None = None
+        self._pending_draft: tuple[int, object] | None = None
         self._busy = False
         # Skipped prepares have already written disk bytes. Carry the last
         # committed bytes until a GUI commit actually promotes the runtime.
@@ -4573,7 +4574,13 @@ class _CoalescedSettingsApplier(QObject):
         with self._lock:
             self._generation += 1
             generation = self._generation
-            self._pending = (generation, values, apply_credentials)
+            # A successful test covers exactly its own snapshot. Preserve it
+            # before later edits without promoting any untested credentials.
+            if apply_credentials:
+                self._pending_promotion = (generation, values)
+                self._pending_draft = None
+            else:
+                self._pending_draft = (generation, values)
             busy = self._busy
         if self._on_busy is not None:
             self._on_busy()
@@ -4583,12 +4590,19 @@ class _CoalescedSettingsApplier(QObject):
 
     def _pump(self) -> None:
         with self._lock:
-            if self._busy or self._pending is None:
+            if self._busy:
                 return
-            item = self._pending
-            self._pending = None
+            if self._pending_promotion is not None:
+                generation, values = self._pending_promotion
+                self._pending_promotion = None
+                apply_credentials = True
+            elif self._pending_draft is not None:
+                generation, values = self._pending_draft
+                self._pending_draft = None
+                apply_credentials = False
+            else:
+                return
             self._busy = True
-        generation, values, apply_credentials = item
         old_cfg = self._current_cfg()
         rollback_snapshot = self._rollback_snapshot
 
@@ -4643,17 +4657,13 @@ class _CoalescedSettingsApplier(QObject):
             return
         outcome = raw
         with self._lock:
-            pending = self._pending
-            latest = self._generation
+            # A newer promotion supersedes both kinds of in-flight save.
+            # A draft alone can only supersede another draft.
+            deliver = self._pending_promotion is None and (
+                outcome.apply_credentials or self._pending_draft is None
+            )
         if outcome.rollback_snapshot is not None:
             self._rollback_snapshot = outcome.rollback_snapshot
-        deliver = True
-        if pending is not None and outcome.generation != latest:
-            # Superseded: coalesce watcher/overlay rebuilds. Never drop a
-            # credential promotion a newer draft-only item would not repeat.
-            _pending_generation, _pending_values, pending_credentials = pending
-            if not outcome.apply_credentials or pending_credentials:
-                deliver = False
         try:
             if deliver and self._on_ready is not None:
                 self._on_ready(outcome)
@@ -4670,20 +4680,24 @@ class _CoalescedSettingsApplier(QObject):
                 self._busy = False
             self._pump()
 
+    def _idle(self) -> bool:
+        with self._lock:
+            return (
+                not self._busy
+                and self._pending_promotion is None
+                and self._pending_draft is None
+            )
+
     def drain(self, timeout_s: float = 5.0) -> bool:
         """Pump events until the pipeline is idle. GUI thread only."""
         deadline = time.monotonic() + timeout_s
         while True:
-            with self._lock:
-                idle = not self._busy and self._pending is None
-            if idle:
+            if self._idle():
                 return True
             if QApplication.instance() is None:
                 return False
             QApplication.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 50)
-            with self._lock:
-                idle = not self._busy and self._pending is None
-            if idle:
+            if self._idle():
                 return True
             if time.monotonic() >= deadline:
                 return False

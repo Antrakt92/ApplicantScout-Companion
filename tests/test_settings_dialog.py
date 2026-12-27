@@ -909,6 +909,34 @@ def test_settings_dialog_path_probes_supersede_stuck_same_volume_paths(
         dialog._cancel_screenshots_validation_process()
 
 
+def test_unrelated_save_during_probe_does_not_restore_cleared_path(
+    qtbot, tmp_path, monkeypatch
+):
+    dialog = SettingsDialog(_cfg(tmp_path))
+    qtbot.addWidget(dialog)
+    monkeypatch.setattr(settings_mod, "QProcess", FakeProbeProcess)
+    saved = []
+    dialog.valuesChanged.connect(saved.append)
+    dialog.screenshots_edit.clear()
+    assert dialog.flush_pending_values()
+    assert saved[-1].screenshots_path == ""
+
+    pending_path = str(tmp_path / "new" / "_retail_" / "Screenshots")
+    try:
+        dialog.screenshots_edit.setText(pending_path)
+        dialog.region_combo.setCurrentText("US")
+        assert dialog.flush_pending_values()
+        assert (saved[-1].region, saved[-1].screenshots_path) == ("US", "")
+        assert not dialog.prepare_quit()
+        dialog._finish_screenshots_validation(settings_mod._ScreenshotsValidationResult(
+            dialog._screenshots_validation_generation, pending_path, None,
+        ))
+        assert saved[-1].screenshots_path == pending_path
+        assert dialog.prepare_quit()
+    finally:
+        dialog._cancel_screenshots_validation_process()
+
+
 def test_prepare_quit_waits_for_path_after_unrelated_autosave(qtbot, tmp_path, monkeypatch):
     dialog = SettingsDialog(_cfg(tmp_path))
     qtbot.addWidget(dialog)
@@ -2470,6 +2498,38 @@ def test_normal_settings_close_requests_quit_when_tray_hide_disabled(qtbot, tmp_
     assert quit_requested == [True]
 
 
+@pytest.mark.parametrize("attempt", ["close", "update"])
+def test_blocked_action_during_wcl_test_keeps_new_edits_pending(qtbot, tmp_path, attempt):
+    release = threading.Event()
+
+    def tester(*_args):
+        assert release.wait(ASYNC_TEST_BLOCK_TIMEOUT)
+        return "ok"
+
+    dialog = SettingsDialog(
+        _cfg(tmp_path), credential_tester=tester, hide_to_tray_on_close=False,
+        check_updates=lambda: pytest.fail("update must wait for WCL"),
+    )
+    qtbot.addWidget(dialog)
+    saved = []
+    dialog.valuesChanged.connect(saved.append)
+    dialog.set_update_available("v0.2.0")
+    dialog.show()
+    try:
+        dialog.test_button.click()
+        dialog.client_id_edit.setText("replacement")
+        if attempt == "close":
+            assert not dialog.close()
+        else:
+            dialog.update_button.click()
+        assert "credential test" in dialog.status_label.text().lower()
+    finally:
+        release.set()
+    qtbot.waitUntil(dialog.test_button.isEnabled)
+    assert dialog.prepare_quit()
+    assert [values.wcl_client_id for values in saved] == ["replacement"]
+
+
 def test_no_tray_close_blocks_quit_during_wcl_test(qtbot, tmp_path: Path):
     tester_entered = threading.Event()
     release_tester = threading.Event()
@@ -2843,6 +2903,32 @@ def test_first_run_titlebar_close_button_uses_setup_copy(qtbot, tmp_path: Path):
     assert dialog.close_button.toolTip() == "Close ApplicantScout setup."
     assert dialog.close_button.accessibleName() == "Close setup"
     assert dialog.close_button.accessibleDescription() == "Close ApplicantScout setup."
+
+
+@pytest.mark.parametrize("key", [Qt.Key.Key_Return, Qt.Key.Key_Enter])
+@pytest.mark.parametrize("field", ["client_id_edit", "client_secret_edit", "screenshots_edit"])
+def test_settings_enter_in_text_field_submits_without_opening_links(
+    qtbot, tmp_path, monkeypatch, field, key
+):
+    opened = []
+    monkeypatch.setattr(SettingsDialog, "_open_wcl_clients", lambda _self: opened.append(True))
+    for first_run in (False, True):
+        dialog = SettingsDialog(_cfg(tmp_path), first_run=first_run)
+        qtbot.addWidget(dialog)
+        saved = []
+        dialog.valuesChanged.connect(saved.append)
+        dialog.show()
+        edit = getattr(dialog, field)
+        edit.setFocus()
+        dialog.client_id_edit.setText("replacement")
+        qtbot.keyClick(edit, key)
+        assert opened == []
+        if first_run:
+            assert dialog.result() == dialog.DialogCode.Accepted
+        else:
+            assert dialog.isVisible()
+            assert [v.wcl_client_id for v in saved] == ["replacement"]
+            dialog.reject()
 
 
 def test_settings_dialog_emits_values_changed_after_text_debounce(qtbot, tmp_path: Path):
