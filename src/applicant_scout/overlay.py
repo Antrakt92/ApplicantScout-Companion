@@ -6896,19 +6896,20 @@ class OverlayWindow(QMainWindow):
         self._sync_delegate_and_panel()
         self._update_title()
 
+    def _filtered_party_count(self) -> int:
+        return sum(
+            member.role in self._role_filter
+            for member in self._state.party_members.values()
+        )
+
     def _role_filter_visible_raw_ids(self) -> set[str]:
-        """Raw applicant groups visible under the role filter.
+        """Raw applicant groups visible under an active role filter.
 
         Group applications are package decisions: if one member matches the
         selected role lens, every member must stay visible so the package risk
         can still be judged honestly.
         """
         raw_ids: set[str] = set()
-        if not self._is_filter_active():
-            for applicant_id in self._state.applicants:
-                raw_aid, _ = _overlay_rows.split_composite(applicant_id)
-                raw_ids.add(raw_aid)
-            return raw_ids
         for applicant in self._state.applicants.values():
             if applicant.role in self._role_filter:
                 raw_aid, _ = _overlay_rows.split_composite(applicant.applicant_id)
@@ -6918,33 +6919,39 @@ class OverlayWindow(QMainWindow):
     def _apply_role_filter(self) -> None:
         """Apply role lens while preserving accepted-together group packages."""
         is_active = self._is_filter_active()
-        visible_raw_ids = self._role_filter_visible_raw_ids()
+        visible_raw_ids = (
+            self._role_filter_visible_raw_ids()
+            if is_active and self._active_tab == "applicants"
+            else None
+        )
         active_rows = self._active_row_map()
-        visible_count = 0
         visible_id_by_row: list[tuple[int, str]] = []
         for row, applicant_id in enumerate(self._id_by_row):
             applicant = active_rows.get(applicant_id)
             if applicant is None:
-                continue
-            if self._active_tab == "party":
-                is_visible = (not is_active) or applicant.role in self._role_filter
+                # Removal can precede the queued table rebuild by one event.
+                is_visible = False
+            elif not is_active:
+                is_visible = True
+            elif visible_raw_ids is None:
+                is_visible = applicant.role in self._role_filter
             else:
                 raw_aid, _ = _overlay_rows.split_composite(applicant_id)
-                is_visible = (not is_active) or raw_aid in visible_raw_ids
+                is_visible = raw_aid in visible_raw_ids
             self._table.setRowHidden(row, not is_visible)
             if is_visible:
-                visible_count += 1
                 visible_id_by_row.append((row, applicant_id))
 
         if self._active_tab == "applicants":
+            total = _overlay_rows.application_count(active_rows)
             self._role_filter_bar.set_status(
-                len(visible_raw_ids)
-                if is_active
-                else _overlay_rows.application_count(self._id_by_row),
-                _overlay_rows.application_count(self._id_by_row),
+                total if visible_raw_ids is None else len(visible_raw_ids), total
             )
         else:
-            self._role_filter_bar.set_status(visible_count, len(self._id_by_row))
+            total = len(active_rows)
+            self._role_filter_bar.set_status(
+                self._filtered_party_count() if is_active else total, total
+            )
 
         # Rebuild applicant group markers from visible-only rows so filtered
         # views keep the bracket shape aligned to what is actually on screen.
@@ -8339,19 +8346,16 @@ class OverlayWindow(QMainWindow):
         if cache_key == self._title_cache_key:
             return
         self._title_cache_key = cache_key
+        application_count = _overlay_rows.application_count(self._state.applicants)
         self._tab_bar.set_counts(
-            applicants=_overlay_rows.application_count(self._state.applicants),
+            applicants=application_count,
             party=len(self._state.party_members),
         )
         self._sync_target_key_control()
         if self._active_tab == "party":
             n = len(self._state.party_members)
             if self._is_filter_active():
-                n_visible = sum(
-                    1
-                    for member in self._state.party_members.values()
-                    if member.role in self._role_filter
-                )
+                n_visible = self._filtered_party_count()
                 count_str = f"({n_visible} / {n})"
             else:
                 count_str = f"({n})"
@@ -8380,7 +8384,7 @@ class OverlayWindow(QMainWindow):
             self._title_bar.setTitleContext(title, _format_listing_tooltip(listing))
             return
         listing = self._effective_listing()
-        n = _overlay_rows.application_count(self._state.applicants)
+        n = application_count
         # Filter-aware count: show (visible / total) when filter actually
         # hides applications; plain (total) otherwise. Single helper avoids the
         # ambiguity of "(20)" when 15 are hidden.

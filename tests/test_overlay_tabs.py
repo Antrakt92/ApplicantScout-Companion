@@ -691,6 +691,26 @@ def test_target_key_step_button_has_room_for_its_glyph(qtbot, tmp_path, directio
     assert content.width() >= button.fontMetrics().horizontalAdvance(button.text())
 
 
+def test_role_click_hides_departed_rows_before_queued_refresh(qtbot, tmp_path):
+    state = AppState()
+    state.add_or_update(_app("10:1", "Tank-Realm", "TANK"))
+    state.add_or_update(_app("20:1", "Healer-Realm", "HEALER"))
+    state.add_or_update(_app("30:1", "Other-Realm", "TANK"))
+    win = _window(tmp_path, qtbot, state)
+    win._refresh_table()
+    state.remove("30:1")
+    win.on_applicant_removed("30:1")
+    win._role_filter_bar._buttons["HEALER"].click()
+
+    for _ in range(2):
+        assert [
+            key for row, key in enumerate(win._id_by_row)
+            if not win._table.isRowHidden(row)
+        ] == ["20:1"]
+        assert win._role_filter_bar._status.text() == "showing 1 / 2 entries"
+        win._flush_overlay_refresh()
+
+
 def test_party_tab_role_filter_hides_individual_rows(qtbot, tmp_path):
     state = AppState()
     state.party_members["host-realm"] = _member("host-realm", "Host-Realm", "TANK")
