@@ -1,5 +1,29 @@
 # ApplicantScout Companion Release Notes
 
+## 0.26.0 - 27-Dec-2026 — Open Party before the first QR
+
+Paired release with ApplicantScout addon `0.14.15`.
+
+Supports Retail 12.1.7. The screenshot and QR format remains compatible with previous supported versions.
+
+### New
+
+- Open Party from the launcher before the first QR arrives. Names and ratings fill in as data becomes available.
+- Check capture progress and individual row status to see what the overlay is waiting for.
+
+### Fixed
+
+- Clear departed players and stale pins when the roster changes, even while filtering by role.
+- Keep Mythic+ dungeon matches, key ranges and percentiles consistent. Failed boss lookups no longer count as results.
+- Keep validated Warcraft Logs settings and pending edits while checking the screenshot folder.
+- Avoid switching to an inactive WoW installation or closing Companion when Windows cannot confirm whether WoW is running.
+- Read JPEG and TGA screenshots with Qt and recover pending updates after a temporary interruption. Keep cached results tied to the correct character, realm and region.
+
+### Paired addon
+
+- Refresh inspections when players rejoin and keep repeated roster updates from delaying the first capture.
+- Reflect slash commands in the open settings window without replacing unfinished edits.
+
 ## 0.25.2 - 15-Dec-2026 — Recover WoW sync and Party updates
 
 Paired release with ApplicantScout addon `0.14.14`.
