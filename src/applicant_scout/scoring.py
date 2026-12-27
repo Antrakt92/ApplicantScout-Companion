@@ -558,8 +558,7 @@ def _activity_dungeon_keys(activity_id: int, dungeon_name: object) -> set[str]:
         return keys
     known_names = {normalise_dungeon_name(name) for _alias, _eid, name in MPLUS_ENCOUNTERS}
     # Keep a localized alias, but never a conflicting known dungeon name.
-    if (mapped_name and raw_key not in {"", "mythic", "mythicplus", "unknown", "unknowndungeon"}
-            and raw_key not in known_names):
+    if raw_key and raw_key not in known_names:
         keys.add(raw_key)
     return keys
 
@@ -567,8 +566,7 @@ def _activity_dungeon_keys(activity_id: int, dungeon_name: object) -> set[str]:
 def _has_specific_mplus_dungeon(listing: Listing) -> bool:
     if mplus_dungeon_name_for_activity_id(listing.activity_id):
         return True
-    name = listing.dungeon_name.strip().casefold()
-    return bool(normalise_dungeon_name(name)) and name not in {"mythic+", "mythic plus"}
+    return bool(normalise_dungeon_name(listing.dungeon_name))
 
 
 def _rio_summary_key_level(value: object) -> int:
@@ -613,10 +611,7 @@ def _rio_captured_dungeon_identity(applicant: Applicant) -> str:
         )
         or applicant.rio_summary_dungeon_name
     )
-    key = normalise_dungeon_name(name)
-    return (
-        "" if key in {"", "mythic", "mythicplus", "unknown", "unknowndungeon"} else key
-    )
+    return normalise_dungeon_name(name)
 
 
 def _rio_timed_row_key_level(entry: dict) -> int:
@@ -1308,7 +1303,9 @@ def positive_int(value: object) -> int:
 def normalise_dungeon_name(value: object) -> str:
     if not isinstance(value, str):
         return ""
-    return "".join(ch.lower() for ch in value if ch.isalnum())
+    key = "".join(ch.lower() for ch in value if ch.isalnum())
+    # Generic labels cannot identify a dungeon or earn same-dungeon credit.
+    return "" if key in {"mythic", "mythicplus", "unknown", "unknowndungeon"} else key
 
 
 def _clamp(value: float, low: float, high: float) -> float:

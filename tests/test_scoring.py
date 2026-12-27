@@ -1882,6 +1882,19 @@ def test_mplus_specific_summary_retains_identity_without_redundant_rows(
     assert summary_fit.coverage == 1 / 8
 
 
+@pytest.mark.parametrize("placeholder", ["Mythic+", "Mythic Plus", "Unknown", "Unknown Dungeon"])
+def test_generic_dungeon_rows_cannot_grant_same_dungeon_bonus(placeholder):
+    target = _listing(key_level=12, activity_id=0, dungeon_name=placeholder)
+    valid = {"name": "Ruby Life Pools", "key_level": 10}
+    expected = candidate_fit(_app(rio_dungeons=[valid]), _listing(
+        key_level=12, activity_id=0, dungeon_name="",
+    ))
+    actual = candidate_fit(_app(rio_dungeons=[
+        valid, {"name": placeholder, "key_level": 16},
+    ]), target)
+    assert actual == expected
+
+
 @pytest.mark.parametrize("dungeon_name", ["Mythic+", "?", "??", "---"])
 def test_mplus_generic_listing_keeps_summary_identity_unknown(dungeon_name):
     target = _listing(key_level=12, activity_id=0, dungeon_name=dungeon_name)

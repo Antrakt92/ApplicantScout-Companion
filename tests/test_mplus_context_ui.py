@@ -51,6 +51,47 @@ def window(qtbot, tmp_path):
     cache.close()
 
 
+@pytest.mark.parametrize("placeholder", [42, "", "Unknown", "Mythic+"])
+def test_invalid_rio_name_cannot_fill_target_row(window, placeholder):
+    app = window._state.applicants["1:1"]
+    app.rio_dungeons = [{"name": placeholder, "key_level": 30}]
+    listing = replace(_listing(), activity_id=1930, dungeon_name="Mythic+")
+    window._panel.setApplicantData(app, listing)
+    visible = [
+        (name.property("detailFullName"), rio.text(), wcl.text())
+        for name, rio, wcl, _ in window._panel._dungeon_rows if not name.isHidden()
+    ]
+    assert visible == [(_DUNGEON, "", "+10")]
+
+
+@pytest.mark.parametrize("target_name", ["Ruby Life Pools", "Ruby-Life POOLS", ""])
+def test_stale_listing_text_never_moves_another_dungeons_key(window, target_name):
+    app = window._state.applicants["1:1"]
+    app.rio_dungeons = [
+        {"name": _DUNGEON, "key_level": 9},
+        {"name": "Ruby Life Pools", "key_level": 17},
+    ]
+    listing = replace(_listing(), activity_id=1930, dungeon_name=target_name)
+    window._panel.setApplicantData(app, listing)
+    visible = [
+        (name.property("detailFullName"), rio.text(), wcl.text())
+        for name, rio, wcl, _ in window._panel._dungeon_rows if not name.isHidden()
+    ]
+    assert visible == [(_DUNGEON, "+9", "+10"), ("Ruby Life Pools", "+17", "")]
+
+
+def test_translated_listing_still_joins_local_and_english_rows(window):
+    app = window._state.applicants["1:1"]
+    app.rio_dungeons = [{"name": "Алтарь Клыков", "key_level": 12}]
+    listing = replace(_listing(), activity_id=1930, dungeon_name="Алтарь Клыков")
+    window._panel.setApplicantData(app, listing)
+    visible = [
+        (name.property("detailFullName"), rio.text(), wcl.text())
+        for name, rio, wcl, _ in window._panel._dungeon_rows if not name.isHidden()
+    ]
+    assert visible == [(_DUNGEON, "+12", "+10")]
+
+
 def test_same_selected_dungeon_mean_colours_table_and_panel(window):
     app = window._state.applicants["1:1"]
     second = dict(name=MPLUS_ENCOUNTERS[1][2], key_level=12, parse_percent=70,

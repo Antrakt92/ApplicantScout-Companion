@@ -21,6 +21,7 @@ from .scoring import (
     PackageFit,
     RAID_TARGET_BY_DIFFICULTY_ID,
     detect_listing_context,
+    listing_dungeon_keys,
     MPlusPerformanceSummary,
     mplus_performance_rows,
     mplus_performance_summary,
@@ -314,7 +315,11 @@ def rio_dungeon_row_key(name: str, listing: Listing | None) -> str:
         return row_key
     mapped_name = mplus_dungeon_name_for_activity_id(listing.activity_id)
     mapped_key = normalise_dungeon_name(mapped_name)
-    if mapped_key and row_key == normalise_dungeon_name(listing.dungeon_name):
+    # Match Fit's alias rules. Stale text naming another known dungeon
+    # must not move that dungeon's key onto the selected WCL row.
+    if (mapped_key and row_key and row_key != mapped_key
+            and row_key == normalise_dungeon_name(listing.dungeon_name)
+            and row_key in listing_dungeon_keys(listing)):
         return mapped_key
     return row_key
 
@@ -326,7 +331,10 @@ def rio_dungeon_rows_by_name(
     for entry in applicant.rio_dungeons:
         if not isinstance(entry, dict):
             continue
-        name = str(entry.get("name") or "").strip()
+        raw_name = entry.get("name")
+        if not isinstance(raw_name, str):
+            continue
+        name = raw_name.strip()
         key = positive_int(entry.get("key_level"))
         row_key = rio_dungeon_row_key(name, listing)
         if not name or not row_key or key <= 0:
