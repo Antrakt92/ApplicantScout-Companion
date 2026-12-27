@@ -4436,6 +4436,22 @@ def usage_main_harness(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     return SimpleNamespace(timeline=timeline, client=usage_client, run_loop=run_loop)
 
 
+def test_diagnostics_follow_reader_replacement_without_initial_watcher(usage_main_harness):
+    def run(*_args, **_kwargs):
+        overlay = main_mod.OverlayWindow.return_value
+        machine = main_mod.StateMachine.return_value
+        overlay.set_diagnostic_sources.assert_called_once()
+        watcher, reader = overlay.set_diagnostic_sources.call_args.args
+        assert watcher() is None
+        assert reader() is machine._rio_reader
+        machine._rio_reader = object()
+        assert reader() is machine._rio_reader
+        return 0
+
+    usage_main_harness.run_loop.side_effect = run
+    assert main_mod.main([]) == 0
+
+
 def test_main_usage_records_setup_only_after_config_ready_and_closes(usage_main_harness):
     assert main_mod.main([]) == 0
     assert usage_main_harness.timeline == [
@@ -12014,6 +12030,12 @@ def test_tray_controller_exposes_running_status_and_controls(
             self.raise_called = True
             self.activate_called = True
 
+        def show_party(self) -> None:
+            calls.append("party")
+
+        def show_diagnostics(self) -> None:
+            calls.append("diagnostics")
+
         def raise_(self) -> None:
             self.raise_called = True
 
@@ -12051,6 +12073,8 @@ def test_tray_controller_exposes_running_status_and_controls(
     assert [action.text if action else None for action in controller.menu.actions] == [
         "Open settings",
         "Show overlay",
+        "Show party",
+        "Diagnostics",
         "Hide overlay",
         "Update",
         "Open logs",
@@ -12060,13 +12084,15 @@ def test_tray_controller_exposes_running_status_and_controls(
 
     controller.settings_action.trigger()
     controller.show_overlay_action.trigger()
+    controller.show_party_action.trigger()
+    controller.diagnostics_action.trigger()
     controller.hide_overlay_action.trigger()
     controller.update_action.trigger()
     controller.open_logs_action.trigger()
     controller.tray.activated.emit(FakeTray.ActivationReason.DoubleClick)
     controller.quit_action.trigger()
 
-    assert calls == ["settings", "update", "logs", "settings", "quit"]
+    assert calls == ["settings", "party", "diagnostics", "update", "logs", "settings", "quit"]
     assert window.show_called
     assert window.hide_called
     assert window.raise_called

@@ -11,7 +11,8 @@ on the returned :class:`FetchReconciliation`.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from .fetch_operation import FetchOperation
@@ -34,6 +35,7 @@ class FetchIdentity:
     operation: FetchOperation | None = field(default=None, compare=False, repr=False)
     cache_publication_epoch: int | None = field(default=None, compare=False, repr=False)
     response_publication_epoch: int | None = field(default=None, compare=False, repr=False)
+    queued_at: float | None = field(default=None, compare=False, repr=False)
 
     @property
     def storage_key(self) -> str:
@@ -149,3 +151,101 @@ def reconcile_fetch_done(
     if getattr(ranks, "error", ""):
         return FetchReconciliation(action="apply_error")
     return FetchReconciliation(action="apply_ready")
+
+
+def _discard_tracked_fetch(
+    storage_key: str,
+    in_flight: dict[str, FetchIdentity],
+    waiters_by_target: dict[str, dict[str, FetchIdentity]],
+) -> None:
+    identity = in_flight.pop(storage_key, None)
+    if identity is None:
+        return
+    for network_key, waiters in list(waiters_by_target.items()):
+        waiter = waiters.get(storage_key)
+        if waiter is None or waiter.operation is not identity.operation or waiter != identity:
+            continue
+        waiters.pop(storage_key)
+        if not waiters:
+            waiters_by_target.pop(network_key, None)
+            if identity.operation is not None:
+                identity.operation.retire()
+        return
+
+
+def _coalesce_tracked_fetch(
+    identity: FetchIdentity,
+    in_flight: dict[str, FetchIdentity],
+    waiters_by_target: dict[str, dict[str, FetchIdentity]],
+) -> bool:
+    for waiters in waiters_by_target.values():
+        owner = next((
+            waiter for waiter in waiters.values()
+            if waiter.network_key == identity.network_key
+            and in_flight.get(waiter.storage_key) == waiter
+            and in_flight[waiter.storage_key].operation is waiter.operation
+            and (waiter.operation is None or waiter.operation.is_active())
+        ), None)
+        if owner is None:
+            continue
+        previous = in_flight.get(identity.storage_key)
+        if previous is not None and previous.operation is not owner.operation:
+            _discard_tracked_fetch(identity.storage_key, in_flight, waiters_by_target)
+        shared = replace(identity, operation=owner.operation,
+                         cache_publication_epoch=owner.cache_publication_epoch)
+        in_flight[shared.storage_key] = shared
+        waiters[shared.storage_key] = shared
+        return True
+    return False
+
+
+def _operation_owns_route(
+    identity: FetchIdentity,
+    waiters_by_target: Mapping[str, Mapping[str, FetchIdentity]],
+) -> bool:
+    operation = identity.operation
+    if operation is None:
+        return True  # direct cache result has no worker ownership
+    waiters = waiters_by_target.get(identity.network_key)
+    return (
+        operation.is_active() and bool(waiters)
+        and all(waiter.operation is operation for waiter in waiters.values())
+    )
+
+
+def _fetch_completion_route_key(
+    identity: FetchIdentity,
+    waiters_by_target: Mapping[str, Mapping[str, FetchIdentity]],
+) -> str:
+    # Workers complete on their original route; a cache hit uses current row
+    # targets, including party waiters rebound after the listing was cleared.
+    if identity.operation is not None or identity.network_key in waiters_by_target:
+        return identity.network_key
+    for network_key, waiters in waiters_by_target.items():
+        if any(waiter.network_key == identity.network_key for waiter in waiters.values()):
+            return network_key
+    return identity.network_key
+
+
+def _retire_unrepresented_operations(
+    before: Mapping[str, Mapping[str, FetchIdentity]],
+    after: Mapping[str, Mapping[str, FetchIdentity]],
+) -> None:
+    retained = {identity.operation for waiters in after.values() for identity in waiters.values()}
+    for waiters in before.values():
+        for identity in waiters.values():
+            if identity.operation is not None and identity.operation not in retained:
+                identity.operation.retire()
+
+
+def _tracked_fetch_covers(
+    identity: FetchIdentity,
+    in_flight: Mapping[str, FetchIdentity],
+) -> bool:
+    current = in_flight.get(identity.storage_key)
+    return (
+        current is not None
+        and (current.operation is None or current.operation.is_active())
+        and same_fetch_target(current, identity)
+        and current.metric_preferences.covers(identity.metric_preferences)
+    )

@@ -145,4 +145,26 @@ the group changes, or a listing closes. The first data received can select Party
 when there is no listing or applicant data. After that, use the tabs to switch.
 
 
+## Open Party and check a delay
+
+In a build with **Show party** in the Companion tray menu, choose it to open
+Party before the first QR arrives. The window stays open while waiting for a
+group. Names appear as soon as the roster arrives. The progress strip shows
+queued and loading Warcraft Logs requests while you can already select a row.
+
+Choose **Diagnostics** in the tray or click the **Shot** indicator. The panel
+refreshes once per second without making extra Warcraft Logs requests.
+Row numbers follow the visible Party order, starting at 1. Sorting or filtering
+the table changes these numbers.
+
+- If no QR has arrived, check the addon and Screenshots folder. **Check and
+  repair watcher** checks the current folder and restarts a stopped observer.
+  It cannot make WoW take a screenshot.
+- The file-to-UI time starts at the screenshot's last write. For a live file,
+  the wait and decode times show which part of that interval took time.
+  Scanning older files at startup can leave these two fields blank.
+- The roster timer ends when the Party table starts painting. The WCL timer
+  includes the queue and reports the last completed character request.
+  These readings may come from different updates. A dash means no sample.
+
 [Back to ApplicantScout Companion](../README.md)

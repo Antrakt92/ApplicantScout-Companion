@@ -2799,3 +2799,92 @@ def test_cleanup_warning_preserves_installer_and_decode_failure_status(tmp_path,
     assert win._health_label.text() == "Shot failed"
     assert win._health_label.property("statusState") == "critical"
     assert "cleanup failure" in win._health_label.toolTip()
+
+def test_manual_party_waits_through_empty_updates_until_real_roster(qtbot, tmp_path):
+    state = AppState()
+    win = _window(tmp_path, qtbot, state)
+    win.show_party()
+    assert win.isVisible() and win._active_tab == "party"
+    assert "first QR" in win._party_status.text()
+    assert "Group members" in win._panel.accessibleDescription()
+    win.on_roster_changed()
+    win.on_cleared()
+    win._flush_overlay_refresh()
+    assert win.isVisible() and win._table.rowCount() == 0
+    win.note_decode_failed("private-path", "private-reason")
+    assert "QR read failed" in win._party_status.text()
+    assert "private" not in str(win._diagnostic_status())
+    win.note_decode(Snapshot(listing=None, version=None))
+    assert win._party_status.text() == "Waiting for a group"
+    state.party_members["one"] = _member("one", "One-Realm")
+    state.party_members["two"] = _member("two", "Two-Realm")
+    win.on_roster_changed()
+    win.note_snapshot_applied(Snapshot(listing=None, version=None))
+    win._flush_overlay_refresh()
+    assert win._table.rowCount() == 2
+    assert "2 queued" in win._party_status.text()
+    state.party_members["one"].fetch_status = "ready"
+    state.party_members["two"].fetch_status = "loading"
+    win._refresh_table()
+    assert "1/2 ready" in win._party_status.text()
+    assert "1 loading" in win._party_status.text()
+    state.party_members.clear()
+    win.on_roster_changed()
+    assert not win.isVisible()
+
+
+def test_diagnostics_follow_sources_and_visible_rows(qtbot, tmp_path):
+    state = AppState()
+    win = _window(tmp_path, qtbot, state)
+    member = _member("one", "Nobody-Realm")
+    member.fetch_status = "error"
+    member.error_message = "private-details"
+    member.wcl_error_kind = "auth"
+    state.party_members["one"] = member
+    win.show_party()
+    win.show_diagnostics()
+    dialog = win._diagnostics
+    assert dialog.isVisible()
+    assert "Check WCL credentials: 1" in dialog._status["Visible Party rows"]
+    assert "Nobody" not in str(dialog._status)
+    assert "private" not in str(dialog._status)
+    win.set_diagnostic_sources(lambda: None, lambda: object())
+    dialog._update_status()
+    assert "configured" in dialog._status["Raider.IO"]
+    dialog.close()
+    qtbot.mouseClick(win._health_label, Qt.MouseButton.LeftButton)
+    assert dialog.isVisible() and win._diagnostics is dialog
+    win.shutdown_fetches()
+    assert not dialog.isVisible()
+
+
+def test_party_pipeline_uses_separate_clocks_and_first_paint_only():
+    from applicant_scout.party_session import PipelineTimes
+
+    times = PipelineTimes()
+    times.received(1_000_000_000, 1.25)
+    times.begin_render(100)
+    times.begin_render(100.01)
+    times.painted(100.05)
+    times.painted(300)
+    assert times.shot_to_gui == 0.25
+    assert times.render_delay == pytest.approx(0.05)
+    times.received(2_000_000_000, 1.0)
+    assert times.shot_to_gui is None
+
+
+def test_party_paint_does_not_count_hidden_time(qtbot, tmp_path):
+    state = AppState()
+    win = _window(tmp_path, qtbot, state)
+    win.show_party()
+    state.party_members["one"] = _member("one", "One-Realm")
+    state.party_members["two"] = _member("two", "Two-Realm")
+    win.on_roster_changed()
+    assert win._times.render_start is not None
+    win._on_source_tab_changed("applicants")
+    assert win._times.render_start is None
+    win.show_party()
+    win.on_roster_changed()
+    win.collapse_to_launcher()
+    win.on_roster_changed()
+    assert win._times.render_start is None

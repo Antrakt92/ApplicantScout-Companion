@@ -17,7 +17,7 @@ import threading
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Protocol
 
 from PySide6.QtCore import QObject, QThread, QTimer, Qt, QEventLoop, Signal, QCoreApplication
 from PySide6.QtGui import QAction, QIcon
@@ -89,8 +89,6 @@ from .screenshot import (
     format_screenshot_cleanup_summary,
     positive_int_arg,
     snapshot_ordering_source,
-    snapshot_source_order_key,
-    same_snapshot_source_generation,
     snapshot_rio_context,
     screenshot_cleanup_exit_code,
     system_exit_code,
@@ -123,6 +121,11 @@ from .updater import (
     UpdateCancelled,
     UpdateProgress,
     update_result_has_installable_asset,
+)
+from .watcher_dispatch import (
+    PreparedWatcherSignalScheduler as _PreparedWatcherSignalScheduler,
+    SnapshotSourceGate as _SnapshotSourceGate,
+    WatcherSignalGate as _WatcherSignalGate,
 )
 from .wcl import (
     CharacterCache,
@@ -354,6 +357,12 @@ class TrayController:
         self.show_overlay_action.triggered.connect(
             lambda *_args: self._show_overlay(window)
         )
+
+        self.show_party_action = _add_menu_action(self.menu, "Show party")
+        self.show_party_action.triggered.connect(lambda *_args: window.show_party())
+
+        self.diagnostics_action = _add_menu_action(self.menu, "Diagnostics")
+        self.diagnostics_action.triggered.connect(lambda *_args: window.show_diagnostics())
 
         self.hide_overlay_action = _add_menu_action(self.menu, "Hide overlay")
         self.hide_overlay_action.triggered.connect(
@@ -658,35 +667,8 @@ def _start_daemon_thread(
     return worker
 
 
-def _start_startup_background_thread(
-    target: Callable[[], None],
-    *,
-    name: str,
-    on_start_error: Callable[[Exception], None] | None = None,
-) -> threading.Thread | None:
-    """Launch startup-path background work on its own seam (H1/H3).
-
-    Update flows intercept the generic _start_daemon_thread launcher in
-    tests; startup verification and ACL privatization must not appear in
-    their worker queues, so they start here instead. Same fire-and-forget
-    error handling.
-    """
-    try:
-        worker = threading.Thread(target=target, name=name, daemon=True)
-        worker.start()
-    except Exception as exc:  # noqa: BLE001 - local worker launch boundary
-        log.warning("Could not start %s thread: %s", name, exc)
-        if on_start_error is not None:
-            try:
-                on_start_error(exc)
-            except Exception as callback_exc:  # noqa: BLE001 - preserve GUI loop
-                log.warning(
-                    "Could not recover after %s thread start failure: %s",
-                    name,
-                    callback_exc,
-                )
-        return None
-    return worker
+# Keep startup probes independent when update workers use a different launcher.
+_start_startup_background_thread = _start_daemon_thread
 
 
 def _validate_oauth_async(client: WCLClient) -> threading.Thread | None:
@@ -3140,139 +3122,6 @@ def _stop_current_session_watcher_best_effort() -> None:
         log.warning("Could not stop current-session WoW lifecycle watcher.")
 
 
-class _WatcherSignalGate:
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._generation = 0
-        self._pending_generation: int | None = None
-        self._last_issued_generation = 0
-
-    @property
-    def generation(self) -> int:
-        with self._lock:
-            return self._generation
-
-    def prepare_next(self) -> int:
-        with self._lock:
-            # A failed replacement may already have queued GUI work. Restoring
-            # the old active generation must never make the failed ID reusable.
-            self._last_issued_generation += 1
-            self._pending_generation = self._last_issued_generation
-            return self._pending_generation
-
-    def _replace_generation(self, generation: int) -> None:
-        with self._lock:
-            self._generation = generation
-            self._pending_generation = None
-
-    def commit(self, generation: int) -> None:
-        self._replace_generation(generation)
-
-    def restore(self, generation: int) -> None:
-        self._replace_generation(generation)
-
-    def invalidate(self) -> None:
-        with self._lock:
-            self._last_issued_generation += 1
-            self._generation = self._last_issued_generation
-            self._pending_generation = None
-
-    def is_current(self, generation: int) -> bool:
-        with self._lock:
-            return generation == self._generation or generation == self._pending_generation
-
-
-class _PreparedWatcherSignalScheduler:
-    """Buffer a prepared watcher's GUI work until its source commit succeeds."""
-
-    def __init__(
-        self,
-        scheduler: Callable[[Callable[[], None]], None] | None = None,
-    ) -> None:
-        self._scheduler = scheduler or _schedule_snapshot_apply
-        self._lock = threading.Lock()
-        self._pending: list[Callable[[], None]] = []
-        self._state: Literal["prepared", "committed", "cancelled"] = "prepared"
-
-    def _dispatch(self, callback: Callable[[], None]) -> None:
-        # Never execute this callback as a fallback here. Watcher signals may
-        # arrive on watchdog's worker thread, while the callback mutates Qt and
-        # the GUI-owned state machine. A scheduling failure must abort the
-        # source transition instead of turning into a cross-thread GUI call.
-        self._scheduler(callback)
-
-    def schedule(self, callback: Callable[[], None]) -> None:
-        with self._lock:
-            if self._state == "cancelled":
-                return
-            if self._state == "prepared":
-                self._pending.append(callback)
-                return
-        self._dispatch(callback)
-
-    def commit(self) -> None:
-        with self._lock:
-            if self._state != "prepared":
-                return
-            self._state = "committed"
-            callbacks, self._pending = self._pending, []
-        for callback in callbacks:
-            self._dispatch(callback)
-
-    def cancel(self) -> None:
-        with self._lock:
-            self._state = "cancelled"
-            self._pending = []
-
-
-class _SnapshotSourceGate:
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._latest_source_key: tuple[int, str, int, int] | None = None
-        self._latest_source: object | None = None
-        self._fragment_order: tuple[int, int, int] | None = None
-
-    def accept(
-        self,
-        source: object | None,
-        *,
-        advance: bool = True,
-        fragment_order: tuple[int, int, int] | None = None,
-    ) -> bool:
-        with self._lock:
-            return self._accept_locked(source, advance=advance, fragment_order=fragment_order)
-
-    def _accept_locked(
-        self,
-        source: object | None,
-        *,
-        advance: bool,
-        fragment_order: tuple[int, int, int] | None,
-    ) -> bool:
-        source_key = snapshot_source_order_key(source)
-        if source_key is None:
-            if advance:
-                self._fragment_order = None
-            return True
-        newer_file = self._latest_source_key is None or source_key > self._latest_source_key
-        same_file = same_snapshot_source_generation(source, self._latest_source)
-        if not advance:
-            return newer_file and not same_file
-        previous = self._fragment_order
-        # The assembler verified the generation within this watcher and stream.
-        # Keep the physical high-water for whole frames, other streams and errors.
-        if previous is not None and fragment_order is not None and fragment_order[:2] == previous[:2]:
-            if fragment_order[2] <= previous[2]:
-                return False
-        elif not newer_file or same_file:
-            return False
-        self._fragment_order = fragment_order
-        if newer_file:
-            self._latest_source_key = source_key
-            self._latest_source = source
-        return True
-
-
 class _SnapshotApplier(Protocol):
     def apply_snapshot(self, snap: Snapshot) -> None: ...
 
@@ -4060,7 +3909,7 @@ def _replace_screenshot_watcher(
     startup_ingestion_ready = threading.Event()
     new_watcher._startup_ingestion_ready = startup_ingestion_ready
     source_gate = _SnapshotSourceGate()
-    prepared_scheduler = _PreparedWatcherSignalScheduler()
+    prepared_scheduler = _PreparedWatcherSignalScheduler(_schedule_snapshot_apply)
     generation = signal_gate.prepare_next()
     try:
         apply_queue = _connect_screenshot_watcher(
@@ -6588,6 +6437,10 @@ def main(argv: list[str] | None = None) -> int:
             live_snapshot_cache_writer=live_snapshot_writer,
             show_recovery=_queue_screenshots_recovery,
         )
+        # Settings may replace both sources, including after a failed first start.
+        set_sources = getattr(window, "set_diagnostic_sources", None)
+        if callable(set_sources):
+            set_sources(lambda: watcher, lambda: getattr(machine, "_rio_reader", None))
         if watcher is not None:
             log.info("Ready. Overlay will appear when applicants are present.")
 

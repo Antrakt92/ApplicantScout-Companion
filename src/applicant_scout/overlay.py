@@ -47,7 +47,6 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QAbstractSpinBox,
     QApplication,
     QFrame,
     QGridLayout,
@@ -61,7 +60,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizeGrip,
     QSizePolicy,
-    QSpinBox,
     QStyledItemDelegate,
     QTableWidget,
     QTableWidgetItem,
@@ -80,7 +78,6 @@ from .constants import (
     CURRENT_RAID_ENCOUNTERS,
     MPLUS_CATEGORY_ID,
     ROLE_COLOURS,
-    ROLE_GLYPHS,
     ROLE_LABELS,
     SPEC_ID_TO_WCL_NAME,
     SPEC_SHORT_NAMES,
@@ -90,13 +87,37 @@ from .constants import (
     rio_score_colour,
 )
 from .compatibility import addon_version_warning
+from .diagnostics import DiagnosticsDialog
+from .overlay_style import STYLESHEET as _STYLESHEET
+from .overlay_controls import (
+    MPLUS_TARGET_KEY_MAX as MPLUS_TARGET_KEY_MAX,
+    ROLE_FILTER_RESET_TEXT as ROLE_FILTER_RESET_TEXT,
+    ROLE_FILTER_RESET_SIZE as ROLE_FILTER_RESET_SIZE,
+    ROLE_FILTER_RESET_TOOLTIP as ROLE_FILTER_RESET_TOOLTIP,
+    ROLE_ICON_FILES as ROLE_ICON_FILES,
+    ROLE_ICON_SIZE,
+    RoleFilterBar,
+    SourceTabBar,
+    _KeyboardButton,
+    _role_icon,
+    _widget_has_focus,
+)
+from .party_session import PartySession, PipelineTimes, describe_rows, roster_progress
 from .fetch_operation import FetchOperation
 from .wcl_availability import RaidBossDetails, UNUSABLE_AVAILABILITY_STATES
 from .usage_events import UsageActivity
 from . import overlay_presenters as _presenters
 from . import overlay_rows as _overlay_rows
 from . import overlay_fetch as _overlay_fetch
-from .overlay_fetch import FetchIdentity as _FetchIdentity
+from .overlay_fetch import (
+    FetchIdentity as _FetchIdentity,
+    _discard_tracked_fetch,
+    _coalesce_tracked_fetch,
+    _operation_owns_route,
+    _fetch_completion_route_key,
+    _retire_unrepresented_operations,
+    _tracked_fetch_covers,
+)
 from . import overlay_health as _overlay_health
 from . import overlay_row_renderer as _overlay_row_renderer
 from . import overlay_table as _overlay_table
@@ -284,7 +305,6 @@ CELL_FONT_SIG_ROLE = Qt.ItemDataRole.UserRole + 31
 MPLUS_GROUP_LANE_MAX_WIDTH = 96
 MPLUS_GROUP_LANE_MIN_WIDTH = 42
 MPLUS_INDIVIDUAL_LANE_MIN_WIDTH = 40
-MPLUS_TARGET_KEY_MAX = 99
 _TABLE_DETAIL_ONLY_APPLICANT_FIELDS = {"raid_boss_parses"}
 
 MAX_WCL_RETRY_BATCH = 3
@@ -296,15 +316,6 @@ _RETRYABLE_WCL_ERROR_KINDS = frozenset(
 )
 _MANUAL_WCL_RETRY_ERROR_KINDS = frozenset({WCL_ERROR_GRAPHQL, WCL_ERROR_MALFORMED})
 _RAID_DETAIL_SUPERSEDED = "superseded"
-ROLE_ICON_SIZE = QSize(16, 16)
-ROLE_ICON_FILES = {
-    "TANK": "role_tank.png",
-    "HEALER": "role_healer.png",
-    "DAMAGER": "role_dps.png",
-}
-_ROLE_ICON_CACHE: dict[str, QIcon | None] = {}
-
-
 # P11 pure width math: zero-behavior extraction from
 # OverlayWindow._metric_column_required_width. The overlay measures
 # QFontMetrics/icon sizes at the call site and passes plain ints in, so this
@@ -364,19 +375,6 @@ AUTH_CHIP_STATES = _overlay_health.AUTH_CHIP_STATES
 def auth_chip_for(state: str, error_kind: str | None) -> ChipState:
     """Pure auth-chip lookup keyed by connection state and error kind."""
     return _overlay_health.auth_chip_for(state, error_kind)
-
-
-def _role_icon(role: str) -> QIcon | None:
-    if role not in _ROLE_ICON_CACHE:
-        icon_name = ROLE_ICON_FILES.get(role)
-        icon_path = (
-            Path(__file__).with_name("assets") / "role_icons" / icon_name
-            if icon_name
-            else None
-        )
-        icon = QIcon(str(icon_path)) if icon_path and icon_path.is_file() else QIcon()
-        _ROLE_ICON_CACHE[role] = icon if not icon.isNull() else None
-    return _ROLE_ICON_CACHE[role]
 
 
 # Shared cell-font instances per (source font, bold). Callers must not mutate
@@ -558,104 +556,6 @@ def _fetch_identity_for_applicant(
             listing_session_generation=listing_session_generation,
         ),
         charname,
-    )
-
-
-def _discard_tracked_fetch(
-    storage_key: str,
-    in_flight: dict[str, _FetchIdentity],
-    waiters_by_target: dict[str, dict[str, _FetchIdentity]],
-) -> None:
-    identity = in_flight.pop(storage_key, None)
-    if identity is None:
-        return
-    for network_key, waiters in list(waiters_by_target.items()):
-        waiter = waiters.get(storage_key)
-        if waiter is None or waiter.operation is not identity.operation or waiter != identity:
-            continue
-        waiters.pop(storage_key)
-        if not waiters:
-            waiters_by_target.pop(network_key, None)
-            if identity.operation is not None:
-                identity.operation.retire()
-        return
-
-
-def _coalesce_tracked_fetch(
-    identity: _FetchIdentity,
-    in_flight: dict[str, _FetchIdentity],
-    waiters_by_target: dict[str, dict[str, _FetchIdentity]],
-) -> bool:
-    for waiters in waiters_by_target.values():
-        owner = next((
-            waiter for waiter in waiters.values()
-            if waiter.network_key == identity.network_key
-            and in_flight.get(waiter.storage_key) == waiter
-            and in_flight[waiter.storage_key].operation is waiter.operation
-            and (waiter.operation is None or waiter.operation.is_active())
-        ), None)
-        if owner is None:
-            continue
-        previous = in_flight.get(identity.storage_key)
-        if previous is not None and previous.operation is not owner.operation:
-            _discard_tracked_fetch(identity.storage_key, in_flight, waiters_by_target)
-        shared = replace(identity, operation=owner.operation,
-                         cache_publication_epoch=owner.cache_publication_epoch)
-        in_flight[shared.storage_key] = shared
-        waiters[shared.storage_key] = shared
-        return True
-    return False
-
-
-def _operation_owns_route(
-    identity: _FetchIdentity,
-    waiters_by_target: Mapping[str, Mapping[str, _FetchIdentity]],
-) -> bool:
-    operation = identity.operation
-    if operation is None:
-        return True  # direct cache result has no worker ownership
-    waiters = waiters_by_target.get(identity.network_key)
-    return (
-        operation.is_active() and bool(waiters)
-        and all(waiter.operation is operation for waiter in waiters.values())
-    )
-
-
-def _fetch_completion_route_key(
-    identity: _FetchIdentity,
-    waiters_by_target: Mapping[str, Mapping[str, _FetchIdentity]],
-) -> str:
-    # Workers complete on their original route; a cache hit uses current row
-    # targets, including party waiters rebound after the listing was cleared.
-    if identity.operation is not None or identity.network_key in waiters_by_target:
-        return identity.network_key
-    for network_key, waiters in waiters_by_target.items():
-        if any(waiter.network_key == identity.network_key for waiter in waiters.values()):
-            return network_key
-    return identity.network_key
-
-
-def _retire_unrepresented_operations(
-    before: Mapping[str, Mapping[str, _FetchIdentity]],
-    after: Mapping[str, Mapping[str, _FetchIdentity]],
-) -> None:
-    retained = {identity.operation for waiters in after.values() for identity in waiters.values()}
-    for waiters in before.values():
-        for identity in waiters.values():
-            if identity.operation is not None and identity.operation not in retained:
-                identity.operation.retire()
-
-
-def _tracked_fetch_covers(
-    identity: _FetchIdentity,
-    in_flight: Mapping[str, _FetchIdentity],
-) -> bool:
-    current = in_flight.get(identity.storage_key)
-    return (
-        current is not None
-        and (current.operation is None or current.operation.is_active())
-        and _overlay_fetch.same_fetch_target(current, identity)
-        and current.metric_preferences.covers(identity.metric_preferences)
     )
 
 
@@ -1374,20 +1274,6 @@ class _HoverHighlightDelegate(QStyledItemDelegate):
         return cached
 
 
-class _KeyboardButton(QPushButton):
-    """QPushButton with consistent Enter/Return activation outside dialogs."""
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:  # type: ignore[override]
-        if event.key() in (
-            Qt.Key.Key_Enter,
-            Qt.Key.Key_Return,
-        ):
-            self.click()
-            event.accept()
-            return
-        super().keyPressEvent(event)
-
-
 class _ApplicantTableWidget(QTableWidget):
     """Applicant table with explicit keyboard and focus traversal behavior."""
 
@@ -1488,11 +1374,6 @@ class _ApplicantTableWidget(QTableWidget):
 
 def _count_phrase(count: int, singular: str, plural: str | None = None) -> str:
     return _presenters.count_phrase(count, singular, plural)
-
-
-def _widget_has_focus(widget: QWidget) -> bool:
-    focus = QApplication.focusWidget()
-    return focus is not None and (focus is widget or widget.isAncestorOf(focus))
 
 
 def _default_system_ui_foreground_kind() -> str:
@@ -1921,399 +1802,6 @@ class OverlayLauncher(_KeyboardButton):
         if event.type() in (QEvent.Type.Hide, QEvent.Type.Close):
             self._finish_drag(emit_click=False)
         return super().event(event)
-
-
-# ───────────────────────────────────────────────────────────────────
-# Source tab bar (Applicants / Party)
-
-
-class SourceTabBar(QWidget):
-    tabChanged = Signal(str)
-    keyChanged = Signal(int)
-
-    def __init__(self, parent=None) -> None:
-        super().__init__(parent)
-        self.setObjectName("sourceTabBar")
-        self.setFixedHeight(30)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 3, 8, 3)
-        layout.setSpacing(5)
-
-        self._buttons: dict[str, QPushButton] = {}
-        for key, label in (("applicants", "Applicants"), ("party", "Party")):
-            button = _KeyboardButton(label)
-            button.setCheckable(True)
-            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-            button.setAccessibleName(
-                "Applicants view" if key == "applicants" else "Party view"
-            )
-            button.clicked.connect(lambda _checked=False, k=key: self.set_active(k))
-            self._buttons[key] = button
-            layout.addWidget(button)
-        self._key_label = QLabel("Key")
-        self._key_label.setObjectName("targetKeyLabel")
-        self._key_label.setAccessibleName("Manual Mythic Plus target key label")
-        key_label_font = self._key_label.font()
-        key_label_font.setBold(True)
-        self._key_label.setFont(key_label_font)
-        layout.addWidget(self._key_label)
-        self._key_control = QWidget(self)
-        self._key_control.setObjectName("targetKeyControl")
-        self._key_control.setFixedWidth(112)
-        key_layout = QHBoxLayout(self._key_control)
-        key_layout.setContentsMargins(0, 0, 0, 0)
-        key_layout.setSpacing(0)
-        self._key_spin = QSpinBox()
-        self._key_spin.setObjectName("targetKeySpin")
-        self._key_spin.setRange(0, MPLUS_TARGET_KEY_MAX)
-        self._key_spin.setSpecialValueText("—")
-        self._key_spin.setPrefix("+")
-        self._key_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
-        # Qt's stylesheet box geometry collapses NoButtons editors in 6.12.
-        # Keep spacing native and draw keyboard focus on the surrounding control.
-        self._key_spin.setFrame(False)
-        key_editor = self._key_spin.lineEdit()
-        if key_editor is not None:
-            key_editor.setTextMargins(6, 0, 0, 0)
-        self._key_spin.installEventFilter(self)
-        self._key_spin.setFixedWidth(64)
-        self._key_spin.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self._key_spin.setAccessibleName("Manual Mythic Plus target key")
-        self._key_spin.setAccessibleDescription(
-            "Use Up or Down to set the current Mythic Plus key level. Zero means unknown."
-        )
-        self._key_spin.setToolTip(
-            "Target Mythic+ key for Fit."
-        )
-        key_spin_font = self._key_spin.font()
-        key_spin_font.setBold(True)
-        self._key_spin.setFont(key_spin_font)
-        self._key_spin.valueChanged.connect(self.keyChanged.emit)
-        self._key_label.setBuddy(self._key_spin)
-        key_layout.addWidget(self._key_spin)
-        self._key_up_button = _KeyboardButton("+")
-        self._key_up_button.setObjectName("targetKeyStepUp")
-        self._key_up_button.setFixedSize(24, 22)
-        self._key_up_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self._key_up_button.setToolTip("Increase key level")
-        self._key_up_button.setAccessibleName("Increase manual Mythic Plus target key")
-        self._key_up_button.clicked.connect(self._key_spin.stepUp)
-        key_layout.addWidget(self._key_up_button)
-        self._key_down_button = _KeyboardButton("−")
-        self._key_down_button.setObjectName("targetKeyStepDown")
-        self._key_down_button.setFixedSize(24, 22)
-        self._key_down_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self._key_down_button.setToolTip("Decrease key level")
-        self._key_down_button.setAccessibleName(
-            "Decrease manual Mythic Plus target key"
-        )
-        self._key_down_button.clicked.connect(self._key_spin.stepDown)
-        key_layout.addWidget(self._key_down_button)
-        layout.addWidget(self._key_control)
-        layout.addStretch(1)
-        self._applicant_count = 0
-        self._party_count = 0
-        self._applicant_count_stale = False
-        self._party_count_stale = False
-        self._active_key = "applicants"
-        self._target_key_visible = True
-        self._layout_ready = False
-        self.set_counts(applicants=0, party=0)
-        self.set_active("applicants", emit=False)
-
-    def set_counts(self, *, applicants: int, party: int) -> None:
-        self._applicant_count = applicants
-        self._party_count = party
-        self._refresh_count_labels()
-
-    def set_party_count_stale(self, stale: bool) -> None:
-        self._party_count_stale = bool(stale)
-        self._refresh_count_labels()
-
-    def set_applicant_count_stale(self, stale: bool) -> None:
-        self._applicant_count_stale = bool(stale)
-        self._refresh_count_labels()
-
-    def _refresh_count_labels(self) -> None:
-        applicants_button = self._buttons["applicants"]
-        applicant_stale_marker = "?" if self._applicant_count_stale else ""
-        applicants_button.setText(
-            f"Applicants ({self._applicant_count}{applicant_stale_marker})"
-        )
-        if self._applicant_count_stale:
-            applicants_button.setToolTip(
-                "Applicant list unavailable. Showing the last known count."
-            )
-            applicants_button.setAccessibleDescription(
-                f"Show the last known {_count_phrase(self._applicant_count, 'application')}; "
-                "the latest snapshot did not contain a complete applicant list."
-            )
-        else:
-            applicants_button.setToolTip("")
-            applicants_button.setAccessibleDescription(
-                f"Show {_count_phrase(self._applicant_count, 'application')} "
-                "in the applicant table."
-            )
-        stale_marker = "?" if self._party_count_stale else ""
-        party_button = self._buttons["party"]
-        party_button.setText(f"Party ({self._party_count}{stale_marker})")
-        if self._party_count_stale:
-            party_button.setToolTip(
-                "Party list unavailable. Showing the last known count."
-            )
-            party_button.setAccessibleDescription(
-                f"Show the last known {_count_phrase(self._party_count, 'party member')}; "
-                "the latest snapshot omitted the roster."
-            )
-        else:
-            party_button.setToolTip("")
-            party_button.setAccessibleDescription(
-                f"Show {_count_phrase(self._party_count, 'party member')} in the party table."
-            )
-        self._sync_compact_layout()
-
-    def _sync_compact_layout(self) -> None:
-        applicants_button = self._buttons["applicants"]
-        marker = "?" if self._applicant_count_stale else ""
-        full_label = f"Applicants ({self._applicant_count}{marker})"
-        applicants_button.setText(full_label)
-        self._key_label.setVisible(self._target_key_visible)
-        spin_width = 64
-        if self._target_key_visible and self._layout_ready:
-            layout = self.layout()
-            if layout is None:
-                return
-            margins = layout.contentsMargins()
-            tabs_width = sum(
-                button.sizeHint().width() for button in self._buttons.values()
-            )
-            available = self.width() - margins.left() - margins.right()
-            required = (
-                tabs_width
-                + self._key_label.sizeHint().width()
-                + 112
-                + 3 * layout.spacing()
-            )
-            if required > available:
-                self._key_label.hide()
-                required = tabs_width + 112 + 2 * layout.spacing()
-            if required > available:
-                # WHY: Qt measures the full maximum key, including prefix and frame.
-                minimum_spin_width = self._key_spin.minimumSizeHint().width()
-                spin_width = max(minimum_spin_width, 64 - (required - available))
-                required -= 64 - spin_width
-            if required > available:
-                applicants_button.setText(f"Apps ({self._applicant_count}{marker})")
-        self._key_spin.setFixedWidth(spin_width)
-        self._key_control.setFixedWidth(spin_width + 48)
-        if not self._applicant_count_stale:
-            applicants_button.setToolTip(
-                full_label if applicants_button.text() != full_label else ""
-            )
-
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        # WHY: A newly constructed hidden child still has placeholder geometry.
-        self._layout_ready = True
-        self._sync_compact_layout()
-
-    def eventFilter(self, watched, event) -> bool:  # noqa: N802
-        if watched is self._key_spin and event.type() in (
-            QEvent.Type.FocusIn, QEvent.Type.FocusOut,
-        ):
-            self._key_control.setProperty("keyFocused", event.type() == QEvent.Type.FocusIn)
-            self._key_control.style().unpolish(self._key_control)
-            self._key_control.style().polish(self._key_control)
-            self._key_control.update()
-        return super().eventFilter(watched, event)
-
-    def set_active(self, key: str, *, emit: bool = True) -> None:
-        if key not in self._buttons:
-            return
-        for button_key, button in self._buttons.items():
-            was_blocked = button.blockSignals(True)
-            button.setChecked(button_key == key)
-            button.blockSignals(was_blocked)
-        self._active_key = key
-        if emit:
-            self.tabChanged.emit(key)
-
-    def set_target_key(self, key_level: int) -> None:
-        key_level = max(0, min(MPLUS_TARGET_KEY_MAX, int(key_level)))
-        was_blocked = self._key_spin.blockSignals(True)
-        self._key_spin.setValue(key_level)
-        self._key_spin.blockSignals(was_blocked)
-
-    def set_target_key_visible(self, visible: bool) -> None:
-        if not visible and _widget_has_focus(self._key_control):
-            self._buttons[self._active_key].setFocus(Qt.FocusReason.OtherFocusReason)
-        self._target_key_visible = visible
-        self._key_control.setVisible(visible)
-        self._sync_compact_layout()
-
-
-# ───────────────────────────────────────────────────────────────────
-# Role filter bar (above the info panel, below the title bar)
-
-
-ROLE_FILTER_RESET_TEXT = "All"
-ROLE_FILTER_RESET_TOOLTIP = "Show all roles"
-ROLE_FILTER_RESET_SIZE = QSize(34, 20)
-
-
-class RoleFilterBar(QWidget):
-    """Top toolbar with 3 toggle buttons (TANK / HEAL / DPS) + reset/status.
-
-    Empty filter set = show all (default). All-3-selected is semantically
-    equivalent to empty for count-display purposes — `set_status()` checks
-    against `ALL_ROLES`; OverlayWindow uses `_is_filter_active()` for the
-    same check before deciding row visibility math.
-
-    Each role toggle adds/removes its role from the active filter set. The reset
-    button clears all toggles and emits a single empty filter set. Buttons join
-    the focus chain only after the top-level overlay has been explicitly
-    activated; passive in-game show paths still do not take focus."""
-
-    filterChanged = Signal(set)
-
-    def __init__(self, parent=None) -> None:
-        super().__init__(parent)
-        self.setObjectName("roleFilterBar")
-        self.setFixedHeight(30)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 3, 8, 3)
-        layout.setSpacing(5)
-
-        self._buttons: dict[str, QPushButton] = {}
-        self._active: set[str] = set()
-        self._role_button_text: dict[str, str] = {}
-        # Order: TANK | HEAL | DPS — matches Blizzard role-checkbox UI in
-        # Group Finder for muscle-memory consistency.
-        for role in ("TANK", "HEALER", "DAMAGER"):
-            btn = _KeyboardButton(ROLE_LABELS[role])
-            btn.setCheckable(True)
-            btn.setObjectName(f"roleBtn_{role}")
-            btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-            accessible_role = {
-                "TANK": "Tank",
-                "HEALER": "Healer",
-                "DAMAGER": "Damage dealer",
-            }[role]
-            btn.setAccessibleName(f"{accessible_role} role filter")
-            btn.setAccessibleDescription(
-                f"Toggle entries containing a {accessible_role.lower()}."
-            )
-            icon = _role_icon(role)
-            if icon is not None:
-                btn.setIcon(icon)
-                btn.setIconSize(ROLE_ICON_SIZE)
-            else:
-                btn.setText(f"{ROLE_GLYPHS[role]} {ROLE_LABELS[role]}")
-            btn.toggled.connect(lambda on, r=role: self._on_toggled(r, on))
-            self._buttons[role] = btn
-            self._role_button_text[role] = btn.text()
-            layout.addWidget(btn)
-
-        layout.addStretch(1)
-        self._reset_btn = _KeyboardButton(ROLE_FILTER_RESET_TEXT)
-        self._reset_btn.setObjectName("roleFilterReset")
-        self._reset_btn.setFixedSize(ROLE_FILTER_RESET_SIZE)
-        self._reset_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self._reset_btn.setToolTip(ROLE_FILTER_RESET_TOOLTIP)
-        self._reset_btn.setAccessibleName("Clear role filters")
-        self._reset_btn.setAccessibleDescription("Show entries for every role.")
-        self._reset_btn.clicked.connect(lambda _checked=False: self._reset())
-        self._reset_btn.hide()
-        layout.addWidget(self._reset_btn)
-
-        self._status = QLabel("")
-        self._status.setObjectName("roleFilterStatus")
-        self._status.setAccessibleName("Role filter result count")
-        layout.addWidget(self._status)
-
-    def _on_toggled(self, role: str, on: bool) -> None:
-        if on:
-            self._active.add(role)
-        else:
-            self._active.discard(role)
-        self._sync_reset_button()
-        self.filterChanged.emit(set(self._active))
-
-    def _reset(self) -> None:
-        if not self._active:
-            return
-        for btn in self._buttons.values():
-            was_blocked = btn.blockSignals(True)
-            btn.setChecked(False)
-            btn.blockSignals(was_blocked)
-        self._active.clear()
-        self._status.setText("")
-        self._sync_reset_button()
-        self.filterChanged.emit(set())
-
-    def _sync_reset_button(self) -> None:
-        if not self._active and _widget_has_focus(self._reset_btn):
-            self._buttons["TANK"].setFocus(Qt.FocusReason.OtherFocusReason)
-        self._reset_btn.setVisible(bool(self._active))
-
-    def tooltip_widgets(self) -> tuple[QWidget, ...]:
-        return (
-            self._buttons["TANK"],
-            self._buttons["HEALER"],
-            self._buttons["DAMAGER"],
-            self._reset_btn,
-        )
-
-    def set_status(self, visible: int, total: int) -> None:
-        """Show 'showing N / total' only when filter is active AND some rows
-        are hidden. All-3-selected (== ALL_ROLES) treated as inactive for
-        display purposes — empty status."""
-        is_active = bool(self._active) and self._active != ALL_ROLES
-        if not is_active or visible == total:
-            self._status.setText("")
-        else:
-            self._status.setText(f"showing {visible} / {total} entries")
-        self._sync_compact_layout()
-
-    def _sync_compact_layout(self) -> None:
-        layout = self.layout()
-        if layout is None:
-            return
-        for role, button in self._buttons.items():
-            text = self._role_button_text[role]
-            if button.text() != text:
-                button.setText(text)
-        buttons: list[QPushButton] = []
-        for index in range(layout.count()):
-            item = layout.itemAt(index)
-            button = item.widget() if item is not None else None
-            if isinstance(button, QPushButton) and not button.isHidden():
-                buttons.append(button)
-        button_width = sum(
-            max(button.minimumSizeHint().width(), button.minimumWidth())
-            for button in buttons
-        )
-        has_status = bool(self._status.text())
-        required = button_width + 16 + 5 * (len(buttons) - 1)
-        if has_status:
-            required += self._status.minimumSizeHint().width() + 5
-        compact = required > self.width()
-        icons_only = compact and button_width + 8 + 3 * (len(buttons) - 1) > self.width()
-        for role, button in self._buttons.items():
-            if icons_only:
-                text = "" if not button.icon().isNull() else ROLE_GLYPHS[role]
-                if button.text() != text:
-                    button.setText(text)
-            tooltip = button.accessibleName() if icons_only else ""
-            if button.toolTip() != tooltip:
-                button.setToolTip(tooltip)
-        layout.setContentsMargins(4 if compact else 8, 3, 4 if compact else 8, 3)
-        layout.setSpacing(3 if compact else 5)
-        self._status.setVisible(has_status and not compact)
-
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        self._sync_compact_layout()
 
 
 # ───────────────────────────────────────────────────────────────────
@@ -2775,7 +2263,7 @@ class ApplicantInfoPanel(QFrame):
             return row_target
         return max(row_target, content_target + 2)
 
-    def setPlaceholder(self) -> None:
+    def setPlaceholder(self, hint: str = '') -> None:
         """Show the compact hint when nothing is hovered/pinned."""
         self._hide_data_widgets()
         self._current_applicant = None
@@ -2785,9 +2273,9 @@ class ApplicantInfoPanel(QFrame):
         self._raid_detail_status_error = False
         self._raid_detail_retry_available = False
         self._wcl_retry_available = False
-        self.setAccessibleDescription("No applicant is currently selected.")
+        self.setAccessibleDescription(hint or "No applicant is currently selected.")
         self._show_status(
-            "Select or hover a row for applicant details.",
+            hint or "Select or hover a row for applicant details.",
             centered=True,
             state_kind="placeholder",
         )
@@ -4023,9 +3511,10 @@ class OverlayWindow(QMainWindow):
         self._launcher_foreground_grace_until = 0.0
         self._launcher_visible_after_non_game_foreground = False
         self._collapsed_to_launcher = False
-        self._party_roster_confirmed = len(self._state.party_members) > 1
-        self._party_join_waiting_for_applicants = False
-        self._party_join_pending = False
+        self._party = PartySession(confirmed=len(self._state.party_members) > 1)
+        self._times = PipelineTimes()
+        self._diagnostics: DiagnosticsDialog | None = None
+        self.set_diagnostic_sources(lambda: None, lambda: None)
         self._party_load_pending = False
         self._source_tab_manually_selected = False
         self._closed = False
@@ -4092,7 +3581,7 @@ class OverlayWindow(QMainWindow):
         self._keyboard_id: str | None = None
         self._keyboard_preview_active = False
         self._manual_target_key: int | None = None
-        self._tab_bar = SourceTabBar(container)
+        self._tab_bar = SourceTabBar(container, has_focus=lambda widget: _widget_has_focus(widget))
         self._tab_bar.tabChanged.connect(self._on_source_tab_changed)
         self._tab_bar.keyChanged.connect(self._on_target_key_changed)
         layout.addWidget(self._tab_bar)
@@ -4101,7 +3590,7 @@ class OverlayWindow(QMainWindow):
         # Inserted between title bar and info panel. Filter state is session-
         # only (transient lens, not persisted setting). See RoleFilterBar
         # docstring + OverlayWindow._apply_role_filter.
-        self._role_filter_bar = RoleFilterBar(container)
+        self._role_filter_bar = RoleFilterBar(container, has_focus=lambda widget: _widget_has_focus(widget))
         self._role_filter_bar.filterChanged.connect(self._on_role_filter_changed)
         layout.addWidget(self._role_filter_bar)
         self._sort_button = _KeyboardButton("Sort", self._role_filter_bar)
@@ -4160,6 +3649,13 @@ class OverlayWindow(QMainWindow):
         self._metric_legend.setStyleSheet("color: #b8b8c8; font-size: 11px;")
         layout.addWidget(self._metric_legend)
         self._metric_legend.hide()
+        self._party_status = QLabel()
+        self._party_status.setTextFormat(Qt.TextFormat.PlainText)
+        self._party_status.setWordWrap(True)
+        self._party_status.setContentsMargins(10, 5, 10, 5)
+        self._party_status.setStyleSheet("background: #192536; color: #b7dbff; font-size: 12px;")
+        layout.addWidget(self._party_status)
+        self._party_status.hide()
         self._table = _ApplicantTableWidget(0, len(COLUMN_HEADERS), container)
         self._table.setHorizontalHeaderLabels(COLUMN_HEADERS)
         # Per-column legend tooltips. setHorizontalHeaderLabels creates default
@@ -4300,6 +3796,7 @@ class OverlayWindow(QMainWindow):
         self._health_label.setAccessibleName("Screenshot freshness status")
         self._health_label.setProperty("statusState", "neutral")
         self._health_label.setMinimumWidth(0)
+        self._health_label.setCursor(Qt.CursorShape.PointingHandCursor)
         self._size_grip = QSizeGrip(bottom)
         self._size_grip.setObjectName("overlaySizeGrip")
         self._size_grip.setCursor(Qt.CursorShape.SizeFDiagCursor)
@@ -4626,8 +4123,10 @@ class OverlayWindow(QMainWindow):
         if self._closed:
             return
         self._collapsed_to_launcher = True
+        self._times.render_start = None
         self._cancel_party_reveal()
         self._source_tab_manually_selected = False
+        self._party.waiting_for_group = False
         self.hide()
         # Manual tab choice is per-visible-session: forget it on hide so the
         # next show/restore re-evaluates from current counts.
@@ -4644,6 +4143,94 @@ class OverlayWindow(QMainWindow):
 
     def restore_from_launcher(self) -> None:
         self._restore_from_launcher(activate=False, require_game_foreground=True)
+
+    def show_party(self) -> None:
+        """Open immediately, even before a screenshot has arrived."""
+        if self._closed:
+            return
+        self._on_source_tab_changed("party")
+        self._clear_role_filter()
+        self._refresh_party_progress()
+        self.restore_from_tray()
+
+    def set_diagnostic_sources(
+        self, get_watcher: Callable[[], object], get_reader: Callable[[], object]
+    ) -> None:
+        self._diagnostic_watcher = get_watcher
+        self._diagnostic_reader = get_reader
+
+    def show_diagnostics(self) -> None:
+        if self._closed:
+            return
+        if self._diagnostics is None:
+            self._diagnostics = DiagnosticsDialog(
+                self, self._diagnostic_status, lambda: self._diagnostic_watcher()
+            )
+        self._diagnostics.show()
+        self._diagnostics.raise_()
+        self._diagnostics.activateWindow()
+
+    def _diagnostic_status(self) -> dict[str, str]:
+        members = self._state.party_members.values()
+        profiles = sum(bool(m.rio_profile or m.rio_dungeons) for m in members)
+        reader = "configured" if self._diagnostic_reader() is not None else "unavailable"
+        last = self._last_decode_time
+        received = "No live QR yet" if last is None else time.strftime(
+            "%H:%M:%S", time.localtime(last)
+        ) + f" · {max(0, int(time.time() - last))} s ago"
+        return {
+            "Addon transport": self._transport_state(),
+            "Last successful QR": received,
+            "Party": self._party_progress(),
+            "Visible Party rows": self._party_row_status(),
+            "Warcraft Logs": f"{self._auth_label.text()} · {self._status_label.text()}",
+            "Raider.IO": f"Local reader {reader} · {profiles}/{len(members)} party profiles",
+            **self._times.summary(),
+        }
+
+    def _party_row_status(self) -> str:
+        if self._active_tab != "party":
+            return "Open Party to inspect each row"
+        if self._restored_roster_pending or self._last_decode_roster_unavailable:
+            return "Waiting for a fresh roster"
+        if not self._metric_preferences.any_enabled:
+            return "WCL metrics disabled"
+        rows = (self._state.party_members[key] for i, key in enumerate(self._id_by_row)
+                if key in self._state.party_members and not self._table.isRowHidden(i))
+        return describe_rows(rows)
+
+    def _transport_state(self) -> str:
+        if self._wire_version_rejects >= WIRE_VERSION_REJECT_THRESHOLD or self._addon_version_warning:
+            return "Check addon and Companion versions"
+        if self._last_decode_failed_time is not None:
+            return "QR read failed · check screenshot quality"
+        if self._restored_roster_pending:
+            return "Saved roster · waiting for live QR"
+        if self._last_decode_roster_unavailable:
+            return "QR received · waiting for full roster"
+        if self._last_decode_time is None:
+            return "Waiting for first QR · check addon and Screenshots folder"
+        return "QR received"
+
+    def _party_progress(self) -> str:
+        return roster_progress(
+            self._state.party_members.values(), enabled=self._metric_preferences.any_enabled
+        )
+
+    def _refresh_party_progress(self) -> None:
+        text = ""
+        if self._active_tab == "party":
+            members = self._state.party_members
+            transport = self._transport_state()
+            if self._restored_roster_pending or self._last_decode_roster_unavailable:
+                text = transport
+            elif not members:
+                text = "Waiting for a group" if transport == "QR received" else transport
+            elif any(m.fetch_status in {"pending", "loading", "error"} for m in members.values()):
+                text = self._party_progress()
+        if self._party_status.text() != text:
+            self._party_status.setText(text)
+            self._party_status.setVisible(bool(text))
 
     def restore_from_tray(self) -> None:
         self._restore_from_launcher(activate=True, require_game_foreground=False)
@@ -4666,8 +4253,10 @@ class OverlayWindow(QMainWindow):
         if self._closed:
             return
         self._collapsed_to_launcher = True
+        self._times.render_start = None
         self._cancel_party_reveal()
         self._source_tab_manually_selected = False
+        self._party.waiting_for_group = False
         self.hide()
         # See show_launcher_only: manual tab choice does not survive hide.
         self._source_tab_initialized = False
@@ -5048,7 +4637,7 @@ class OverlayWindow(QMainWindow):
         # LAUNCHER_FOREGROUND_GRACE_S so it never covers non-game apps.
         # The badge path above keeps its own grace.
         if foreground == self._game_foreground:
-            if foreground and self._party_join_pending:
+            if foreground and self._party.reveal:
                 self._maybe_show()
                 return
             if (
@@ -5085,7 +4674,7 @@ class OverlayWindow(QMainWindow):
             self._update_foreground_polling()
             return
         self._launcher_visible_after_non_game_foreground = False
-        if self._party_join_pending:
+        if self._party.reveal:
             self._maybe_show()
             return
         if self._is_overlay_effectively_hidden():
@@ -5102,6 +4691,7 @@ class OverlayWindow(QMainWindow):
     def _on_source_tab_changed(self, key: str) -> None:
         self._source_tab_initialized = True
         self._source_tab_manually_selected = True
+        self._party.waiting_for_group = key == "party" and not self._state.party_members
         self._cancel_party_reveal()
         if key == self._active_tab:
             return
@@ -5282,6 +4872,8 @@ class OverlayWindow(QMainWindow):
             self._hover_by_tab[self._active_tab] = self._hover_id
             self._pinned_by_tab[self._active_tab] = self._pinned_id
             self._keyboard_by_tab[self._active_tab] = self._keyboard_id
+            if key != "party":
+                self._times.render_start = None
             self._active_tab = key
             self._hover_id = self._hover_by_tab.get(key)
             self._pinned_id = self._pinned_by_tab.get(key)
@@ -5489,7 +5081,8 @@ class OverlayWindow(QMainWindow):
                     self._initialize_source_tab()
                 self._schedule_overlay_refresh(update_title=True, maybe_show=True)
                 return
-            self.show_launcher_only()
+            if not self._party.waiting_for_group:
+                self.show_launcher_only()
 
     def on_listing_changed(self) -> None:
         listing = self._state.listing
@@ -5642,9 +5235,16 @@ class OverlayWindow(QMainWindow):
         if self._state.listing is None:
             self._last_raid_listing = None
             self._clear_manual_target_key()
-            self.show_launcher_only()
+            if not self._party.waiting_for_group:
+                self.show_launcher_only()
 
     def on_roster_changed(self) -> None:
+        if self._state.party_members and not self._restored_roster_pending:
+            self._party.waiting_for_group = False
+            if self.isVisible() and self._active_tab == "party":
+                self._times.begin_render(time.monotonic())
+        else:
+            self._times.render_start = None
         for in_flight, discard in (
             (self._fetches_in_flight, self._discard_fetch_by_storage_key),
             (self._raid_boss_fetches_in_flight, self._discard_raid_boss_fetch_by_storage_key),
@@ -5655,9 +5255,9 @@ class OverlayWindow(QMainWindow):
         if not self._last_decode_roster_unavailable:
             self._reconcile_party_raid_context()
         if len(self._state.party_members) <= 1:
-            self._party_roster_confirmed = False
+            self._party.confirmed = False
             self._cancel_party_reveal()
-        elif not self._party_roster_confirmed and not self._state.count():
+        elif not self._party.confirmed and not self._state.count():
             # The batch's latest decode flags may describe a different QR
             # than this roster signal. Resolve reveal after the applied step.
             self._schedule_party_load()
@@ -5691,7 +5291,8 @@ class OverlayWindow(QMainWindow):
         ):
             self._clear_manual_target_key()
             self._schedule_overlay_refresh(update_title=True, maybe_show=False)
-            self.show_launcher_only()
+            if not self._party.waiting_for_group:
+                self.show_launcher_only()
             return
         if not self.isVisible():
             self._initialize_source_tab()
@@ -5716,30 +5317,23 @@ class OverlayWindow(QMainWindow):
         return previous_listing is not self._last_raid_listing
 
     def _cancel_party_reveal(self) -> None:
-        self._party_join_pending = False
-        self._party_join_waiting_for_applicants = False
+        self._party.cancel()
 
     def _observe_live_party_roster(
         self, *, roster_authoritative: bool, applicants_authoritative: bool
     ) -> bool:
         if self._restored_roster_pending or len(self._state.party_members) <= 1:
             return False
-        if not self._party_roster_confirmed:
-            if not roster_authoritative:
-                return False
-            self._party_roster_confirmed = True
-        elif not (self._party_join_waiting_for_applicants and applicants_authoritative):
-            return False
-        self._party_join_waiting_for_applicants = False
-        if self._source_tab_manually_selected:
-            return False
-        if self._state.count():
-            self._party_join_waiting_for_applicants = not applicants_authoritative
+        if not self._party.observe(
+            authoritative=roster_authoritative, applicants_known=applicants_authoritative,
+            manual=self._source_tab_manually_selected, has_applicants=bool(self._state.count()),
+        ):
             return False
         self._source_tab_initialized = True
+        if self.isVisible():
+            self._times.begin_render(time.monotonic())
         self._select_tab_state("party")
         self._clear_role_filter()
-        self._party_join_pending = True
         return True
 
     def _schedule_party_load(self) -> None:
@@ -5749,10 +5343,18 @@ class OverlayWindow(QMainWindow):
         QTimer.singleShot(0, self, self._load_party_after_render)
 
     def _load_party_after_render(self) -> None:
+        if self._closed or self._restored_roster_pending:
+            self._party_load_pending = False
+            return
+        self._flush_overlay_refresh()
+        # Yield to Qt before even cache lookups. A hidden or minimized table
+        # must still load, so never depend on receiving a paint event.
+        QTimer.singleShot(1, self, self._start_party_requests)
+
+    def _start_party_requests(self) -> None:
         self._party_load_pending = False
         if self._closed or self._restored_roster_pending:
             return
-        self._flush_overlay_refresh()
         changed = False
         for member in self._state.party_members.values():
             if member.fetch_status == "pending":
@@ -5760,6 +5362,7 @@ class OverlayWindow(QMainWindow):
                 changed = changed or member.fetch_status not in ("pending", "loading")
         if changed:
             self._schedule_overlay_refresh(update_title=False)
+        self._refresh_party_progress()
 
     def note_decode(self, snap: object) -> None:
         """Slot for ScreenshotWatcher.snapshotReceived. Bumps the local last-
@@ -5771,6 +5374,10 @@ class OverlayWindow(QMainWindow):
         Observer thread onto the GUI thread automatically). Read by the timer
         slot also runs on GUI thread — no lock needed for the float field."""
         self._last_decode_time = time.time()
+        source = getattr(snap, "source", None)
+        self._times.received(getattr(source, "mtime_ns", None), self._last_decode_time)
+        self._times.stable_wait = getattr(source, "stable_wait", None)
+        self._times.decode_elapsed = getattr(source, "decode_elapsed", None)
         self._last_decode_failed_time = None
         self._last_decode_failed_path = ""
         self._last_decode_failed_reason = ""
@@ -5880,6 +5487,7 @@ class OverlayWindow(QMainWindow):
         self._restored_snapshot_saved_at = saved_at
         self._restored_snapshot_deadline = now + max(0.0, grace_seconds)
         self._last_decode_time = None
+        self._times = PipelineTimes()
         self._last_decode_failed_time = None
         self._last_decode_failed_path = ""
         self._last_decode_failed_reason = ""
@@ -6068,6 +5676,7 @@ class OverlayWindow(QMainWindow):
             self._health_label, chip.text, chip.tooltip, chip.accessible
         )
         self._set_status_chip_state(self._health_label, chip.chip_state)
+        self._refresh_party_progress()
 
     def _refresh_auth_label(self) -> None:
         status = getattr(self._wcl_client, "connection_status", None)
@@ -6329,21 +5938,20 @@ class OverlayWindow(QMainWindow):
         hover transitions). Visibility toggle removed; only content swaps
         between the dim placeholder and an applicant's scout card."""
         visible_id = self._resolve_visible_id()
-        if visible_id is None:
-            render_key = ("placeholder",)
-            if self._panel_render_key == render_key:
-                return
-            self._panel.setPlaceholder()
-            self._panel_render_key = render_key
-            return
-        applicant = self._active_row_map().get(visible_id)
+        applicant = self._active_row_map().get(visible_id) if visible_id is not None else None
         if applicant is None:
-            render_key = ("placeholder",)
-            if self._panel_render_key == render_key:
-                return
-            self._panel.setPlaceholder()
-            self._panel_render_key = render_key
+            hint = ""
+            if self._active_tab == "party" and not self._state.party_members:
+                hint = "Group members will appear here as soon as the addon sends the roster."
+            render_key = ("placeholder", hint)
+            if self._panel_render_key != render_key:
+                if hint:
+                    self._panel.setPlaceholder(hint)
+                else:
+                    self._panel.setPlaceholder()
+                self._panel_render_key = render_key
             return
+        assert visible_id is not None
         raw_aid, _ = _overlay_rows.split_composite(applicant.applicant_id)
         listing = self._effective_listing()
         package = (
@@ -6920,10 +6528,11 @@ class OverlayWindow(QMainWindow):
                 self.hide()
             self._update_foreground_polling()
             return
-        if self._party_join_pending:
+        if self._party.reveal:
             if self._state.count() or self._active_tab != "party":
-                self._party_join_pending = False
+                self._party.reveal = False
             elif not self._launcher.is_dragging() and self._foreground_state() == "game":
+                self._times.begin_render(time.monotonic())
                 self.restore_from_launcher()
                 return
         if self._is_overlay_effectively_hidden():
@@ -7072,6 +6681,7 @@ class OverlayWindow(QMainWindow):
         self._refresh_render_keys = _overlay_rows.RefreshRenderKeys(listing)
         try:
             self._refresh_table_with_keys(listing)
+            self._refresh_party_progress()
         finally:
             self._refresh_render_keys = previous_keys
 
@@ -8083,6 +7693,8 @@ class OverlayWindow(QMainWindow):
             fetched_identity.runtime_generation != self._wcl_runtime_generation
         ) or not _operation_owns_route(fetched_identity, self._fetch_waiters_by_target):
             return
+        if fetched_identity.queued_at is not None:
+            self._times.network = time.monotonic() - fetched_identity.queued_at
         record_api_result = getattr(self._wcl_client, "record_api_result", None)
         if callable(record_api_result):
             record_api_result(
@@ -8233,6 +7845,7 @@ class OverlayWindow(QMainWindow):
             return
         identity = replace(identity, operation=FetchOperation(),
                            cache_publication_epoch=getattr(self._cache, "publication_epoch", None))
+        identity = replace(identity, queued_at=time.monotonic())
         self._mark_fetch_in_flight(identity)
         self._mark_fetch_waiting_on_target(identity)
         task = _FetchTask(identity, charname, self._wcl_client, self._cache)
@@ -8837,6 +8450,20 @@ class OverlayWindow(QMainWindow):
             return super().eventFilter(obj, event)
 
         if (
+            event.type() == QEvent.Type.Paint and obj is self._table.viewport()
+            and self._active_tab == "party" and self._table.rowCount()
+            and self._times.render_start is not None and not self._refresh_flush_pending
+        ):
+            self._times.painted(time.monotonic())
+        if (
+            event.type() == QEvent.Type.MouseButtonRelease
+            and obj is getattr(self, "_health_label", None)
+            and getattr(event, "button", lambda: None)() == Qt.MouseButton.LeftButton
+        ):
+            self.show_diagnostics()
+            return True
+
+        if (
             event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange)
             and hasattr(self, "_column_remeasure_pending")
             and obj in (self._table, self._table.horizontalHeader())
@@ -9007,6 +8634,7 @@ class OverlayWindow(QMainWindow):
             self._handling_resize = False
 
     def hideEvent(self, event):
+        self._times.render_start = None
         self._sort_menu.close()
         super().hideEvent(event)
 
@@ -9025,6 +8653,8 @@ class OverlayWindow(QMainWindow):
         if self._closed:
             return
         self._closed = True
+        if self._diagnostics is not None:
+            self._diagnostics.close()
         for storage_key in list(self._fetches_in_flight):
             self._discard_fetch_by_storage_key(storage_key)
         for storage_key in list(self._raid_boss_fetches_in_flight):
@@ -9457,459 +9087,3 @@ def _package_fit_colour(package: PackageFit) -> str:
 
 def _format_listing_tooltip(listing: Listing | None) -> str:
     return _presenters.format_listing_tooltip(listing)
-
-
-# ───────────────────────────────────────────────────────────────────
-# Stylesheet
-
-
-_STYLESHEET = """
-#rootContainer {
-    background: qlineargradient(
-        x1: 0, y1: 0, x2: 0, y2: 1,
-        stop: 0 rgba(16, 18, 25, 246),
-        stop: 0.58 rgba(10, 12, 17, 246),
-        stop: 1 rgba(6, 7, 11, 246)
-    );
-    border: 1px solid rgba(127, 99, 58, 230);
-    border-radius: 7px;
-}
-#titleBar {
-    background: qlineargradient(
-        x1: 0, y1: 0, x2: 0, y2: 1,
-        stop: 0 rgba(40, 38, 36, 248),
-        stop: 0.45 rgba(27, 27, 31, 248),
-        stop: 1 rgba(16, 18, 24, 248)
-    );
-    border-bottom: 1px solid rgba(120, 91, 52, 205);
-    border-top-left-radius: 7px;
-    border-top-right-radius: 7px;
-}
-#titleLabel {
-    color: #f0e8d7;
-    font-size: 12px;
-    font-weight: 600;
-    padding: 3px 4px;
-}
-#settingsButton,
-#hideButton {
-    background-color: rgba(20, 22, 29, 130);
-    color: #d9c8a7;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    font-size: 15px;
-    font-weight: bold;
-}
-#settingsButton:hover,
-#hideButton:hover {
-    background-color: rgba(73, 62, 48, 215);
-    color: #fff3d5;
-    border-color: rgba(185, 145, 83, 190);
-}
-#settingsButton:pressed,
-#hideButton:pressed {
-    background-color: rgba(105, 72, 45, 235);
-    border-color: #d7ad68;
-}
-#settingsButton:focus,
-#hideButton:focus,
-#sourceTabBar QPushButton:focus,
-#roleFilterBar QPushButton:focus,
-#infoDetailTabs QPushButton:focus,
-#infoUnpinButton:focus,
-#infoWclRetryButton:focus {
-    border: 2px solid #e5cc80;
-    border-radius: 4px;
-}
-#sourceTabBar {
-    background-color: rgba(13, 15, 21, 218);
-    border-bottom: 1px solid rgba(67, 56, 43, 185);
-}
-#sourceTabBar QPushButton {
-    color: #bdb9b2;
-    background-color: rgba(31, 34, 43, 205);
-    border: 1px solid rgba(82, 80, 78, 175);
-    border-radius: 4px;
-    padding: 2px 10px;
-    font-size: 11px;
-    font-weight: 600;
-}
-#sourceTabBar QPushButton:hover {
-    color: #f2eadc;
-    background-color: rgba(55, 55, 61, 225);
-    border-color: rgba(145, 122, 85, 195);
-}
-#sourceTabBar QPushButton:checked {
-    color: #fff5e8;
-    background: qlineargradient(
-        x1: 0, y1: 0, x2: 0, y2: 1,
-        stop: 0 rgba(139, 79, 55, 245),
-        stop: 1 rgba(83, 46, 36, 245)
-    );
-    border-color: rgba(218, 137, 95, 235);
-}
-#sourceTabBar QPushButton:pressed {
-    background-color: rgba(111, 61, 43, 245);
-    border-color: #edb47d;
-}
-#statusRow {
-    background-color: rgba(11, 13, 18, 235);
-    border-top: 1px solid rgba(75, 62, 46, 150);
-}
-#quotaChip,
-#authChip,
-#freshnessChip {
-    color: #aaa9aa;
-    background-color: rgba(32, 35, 44, 218);
-    border: 1px solid rgba(78, 76, 73, 175);
-    border-radius: 6px;
-    font-size: 10px;
-    padding: 1px 7px;
-}
-#quotaChip[statusState="active"],
-#authChip[statusState="active"],
-#freshnessChip[statusState="active"] {
-    color: #c4ddf1;
-    background-color: rgba(31, 57, 77, 220);
-    border-color: rgba(76, 124, 157, 195);
-}
-#quotaChip[statusState="warning"],
-#authChip[statusState="warning"],
-#freshnessChip[statusState="warning"] {
-    color: #f2daa5;
-    background-color: rgba(78, 60, 29, 220);
-    border-color: rgba(170, 132, 61, 205);
-}
-#quotaChip[statusState="critical"],
-#authChip[statusState="critical"],
-#freshnessChip[statusState="critical"] {
-    color: #f3b6b0;
-    background-color: rgba(82, 35, 39, 225);
-    border-color: rgba(171, 72, 79, 205);
-}
-#overlayLauncher {
-    background: qradialgradient(
-        cx: 0.45, cy: 0.35, radius: 0.9,
-        fx: 0.45, fy: 0.35,
-        stop: 0 rgba(55, 48, 42, 248),
-        stop: 0.55 rgba(25, 26, 32, 248),
-        stop: 1 rgba(10, 11, 16, 248)
-    );
-    border: 2px solid rgba(199, 151, 83, 235);
-    border-radius: 11px;
-    color: #f0c77c;
-    font-size: 14px;
-    font-weight: bold;
-}
-#overlayLauncher:hover {
-    color: #fff2c8;
-    border-color: #e5c077;
-    background-color: rgba(62, 52, 43, 248);
-}
-#overlayLauncher:pressed {
-    color: #ffffff;
-    background-color: rgba(111, 65, 44, 250);
-    border-color: #f0bd7d;
-}
-#overlayLauncher:focus {
-    border: 2px solid #e5cc80;
-}
-#targetKeyLabel {
-    color: #d9bb78;
-    font-size: 11px;
-    font-weight: bold;
-}
-#targetKeyControl {
-    background-color: rgba(24, 27, 35, 235);
-    border: 1px solid rgba(188, 119, 79, 220);
-    border-radius: 4px;
-}
-#targetKeySpin {
-    color: #fff7e8;
-    background-color: transparent;
-    font-weight: bold;
-}
-#targetKeyControl[keyFocused="true"] {
-    border-color: #e5cc80;
-}
-#targetKeyStepUp, #targetKeyStepDown {
-    color: #e8ded0;
-    background-color: rgba(48, 48, 56, 235);
-    border: none;
-    border-left: 1px solid rgba(115, 96, 73, 175);
-    font-size: 12px;
-    font-weight: bold;
-    padding: 0;
-}
-#targetKeyStepUp {
-    border-top-right-radius: 0;
-    border-bottom-right-radius: 0;
-}
-#targetKeyStepDown {
-    border-left-color: rgba(88, 77, 65, 190);
-    border-top-right-radius: 2px;
-    border-bottom-right-radius: 2px;
-}
-#targetKeyStepUp:hover, #targetKeyStepDown:hover {
-    color: #ffffff;
-    background-color: rgba(132, 77, 53, 225);
-}
-#targetKeyStepUp:focus, #targetKeyStepDown:focus {
-    border: 2px solid #e5cc80;
-}
-#targetKeyStepUp:pressed, #targetKeyStepDown:pressed {
-    background-color: rgba(165, 91, 59, 245);
-}
-/* Hover/pin info panel — opaque QWidget scout card. */
-#infoPanel {
-    background: qlineargradient(
-        x1: 0, y1: 0, x2: 1, y2: 1,
-        stop: 0 rgba(18, 20, 27, 252),
-        stop: 0.65 rgba(11, 13, 19, 252),
-        stop: 1 rgba(18, 16, 17, 252)
-    );
-    border: 1px solid rgba(102, 84, 61, 215);
-    border-radius: 6px;
-}
-#infoPanel QLabel {
-    background-color: transparent;
-    font-family: 'Segoe UI', 'Cantarell', 'Helvetica Neue', sans-serif;
-}
-#infoName {
-    color: #f3ede1;
-    font-size: 16px;
-    font-weight: bold;
-}
-#infoRealm, #infoMeta, #infoDungeonKey {
-    color: #99979a;
-    font-size: 11px;
-}
-#infoPanelStatus {
-    color: #9b999c;
-    font-size: 12px;
-    padding-top: 2px;
-}
-#infoPanelStateCard {
-    background-color: rgba(27, 29, 37, 185);
-    border: 1px solid rgba(91, 80, 66, 180);
-    border-radius: 5px;
-}
-#infoPanelStateIcon {
-    color: #b9a67e;
-    font-size: 18px;
-    font-weight: 600;
-}
-#infoPanelStateText {
-    color: #b8b4ad;
-    font-size: 12px;
-}
-#infoUnpinButton {
-    color: #ddd3c2;
-    background-color: rgba(38, 40, 48, 225);
-    border: 1px solid rgba(103, 91, 74, 215);
-    border-radius: 4px;
-    font-size: 15px;
-    font-weight: bold;
-    padding-bottom: 2px;
-}
-#infoUnpinButton:hover {
-    color: #fff6e6;
-    background-color: rgba(72, 63, 51, 235);
-    border-color: rgba(185, 145, 83, 220);
-}
-#infoUnpinButton:pressed {
-    background-color: rgba(102, 71, 48, 245);
-}
-#infoWclRetryButton {
-    color: #ffe8d8;
-    background-color: rgba(82, 44, 35, 225);
-    border: 1px solid rgba(205, 117, 80, 225);
-    border-radius: 4px;
-    font-size: 11px;
-    font-weight: bold;
-    padding: 1px 7px;
-}
-#infoWclRetryButton:hover {
-    background-color: rgba(121, 62, 45, 240);
-    border-color: #e69a72;
-}
-#infoWclRetryButton:pressed {
-    background-color: rgba(151, 72, 48, 250);
-}
-#infoDetailTabs QPushButton {
-    color: #bbb8b2;
-    background-color: rgba(31, 34, 42, 195);
-    border: 1px solid rgba(80, 77, 73, 175);
-    border-radius: 4px;
-    padding: 2px 8px;
-    font-weight: bold;
-    font-size: 11px;
-}
-#infoDetailTabs QPushButton:hover {
-    color: #f2eadc;
-    background-color: rgba(55, 54, 57, 220);
-    border-color: rgba(145, 122, 85, 190);
-}
-#infoDetailTabs QPushButton:checked {
-    background-color: rgba(132, 73, 51, 240);
-    color: #fff7ed;
-    border-color: rgba(222, 139, 96, 235);
-}
-#infoDetailTabs QPushButton:pressed {
-    background-color: rgba(160, 84, 55, 245);
-}
-#infoDungeonName {
-    color: #d8d2c8;
-    font-size: 11px;
-}
-#infoDungeonMetric {
-    font-size: 11px;
-}
-/* Role filter bar — toggle buttons checked-state lights up in the role
-   colour for at-a-glance "what's filtered" reading. Per-role :checked
-   selectors via objectName for distinct active colours. */
-#roleFilterBar {
-    background-color: rgba(14, 16, 22, 218);
-    border-bottom: 1px solid rgba(68, 58, 46, 175);
-}
-#roleFilterBar QPushButton {
-    color: #c5c2bd;
-    background-color: rgba(31, 34, 42, 205);
-    border: 1px solid rgba(80, 78, 75, 175);
-    border-radius: 4px;
-    padding: 2px 8px;
-    font-weight: bold;
-    font-size: 12px;
-}
-#roleFilterBar QPushButton:hover {
-    color: #f4ede0;
-    background-color: rgba(54, 55, 62, 225);
-    border-color: rgba(139, 119, 86, 195);
-}
-#roleFilterBar QPushButton:pressed {
-    background-color: rgba(76, 65, 52, 235);
-}
-#roleFilterBar QPushButton#roleBtn_DAMAGER:checked {
-    background-color: #9f3f42;
-    color: #ffffff;
-    border-color: #d76668;
-}
-#roleFilterBar QPushButton#roleBtn_HEALER:checked {
-    background-color: #287d49;
-    color: #ffffff;
-    border-color: #54b979;
-}
-#roleFilterBar QPushButton#roleBtn_TANK:checked {
-    background-color: #315f99;
-    color: #ffffff;
-    border-color: #6497d0;
-}
-#roleFilterBar QPushButton#roleFilterReset {
-    padding: 0 6px;
-    font-size: 11px;
-    color: #bbb6ad;
-    background-color: rgba(44, 45, 51, 210);
-    border-color: rgba(100, 91, 79, 190);
-}
-#roleFilterBar QPushButton#roleFilterReset:hover {
-    color: #fff5e7;
-    background-color: rgba(80, 68, 53, 235);
-}
-#roleFilterStatus {
-    color: #8f8d8a;
-    font-size: 11px;
-}
-QTableWidget {
-    background-color: transparent;
-    alternate-background-color: rgba(255, 245, 224, 7);
-    color: #dfddd9;
-    gridline-color: transparent;
-    selection-background-color: transparent;
-    border: none;
-    font-size: 11px;
-}
-QTableWidget:focus {
-    border: 2px solid #e5cc80;
-}
-QTableWidget::item {
-    padding: 1px 3px;
-}
-QHeaderView::section {
-    background: qlineargradient(
-        x1: 0, y1: 0, x2: 0, y2: 1,
-        stop: 0 rgba(39, 40, 46, 248),
-        stop: 1 rgba(23, 25, 31, 248)
-    );
-    color: #c2bdb4;
-    padding: 3px 2px;
-    border: none;
-    border-right: 1px solid rgba(83, 75, 63, 120);
-    border-bottom: 1px solid rgba(103, 84, 59, 185);
-    font-size: 10px;
-    font-weight: 600;
-}
-QHeaderView::section:hover {
-    color: #f2e9d8;
-    background-color: rgba(58, 56, 55, 250);
-}
-QScrollBar:vertical {
-    background-color: rgba(9, 11, 16, 240);
-    width: 10px;
-    margin: 1px 0;
-    border-left: 1px solid rgba(74, 64, 51, 125);
-}
-QScrollBar::handle:vertical {
-    background-color: rgba(105, 91, 72, 220);
-    min-height: 28px;
-    border: 1px solid rgba(153, 123, 78, 190);
-    border-radius: 4px;
-}
-QScrollBar::handle:vertical:hover {
-    background-color: rgba(142, 116, 79, 235);
-    border-color: rgba(202, 158, 92, 220);
-}
-QScrollBar:horizontal {
-    background-color: rgba(9, 11, 16, 240);
-    height: 10px;
-    margin: 0 1px;
-    border-top: 1px solid rgba(74, 64, 51, 125);
-}
-QScrollBar::handle:horizontal {
-    background-color: rgba(105, 91, 72, 220);
-    min-width: 28px;
-    border: 1px solid rgba(153, 123, 78, 190);
-    border-radius: 4px;
-}
-QScrollBar::handle:horizontal:hover {
-    background-color: rgba(142, 116, 79, 235);
-    border-color: rgba(202, 158, 92, 220);
-}
-QScrollBar::add-line,
-QScrollBar::sub-line {
-    width: 0;
-    height: 0;
-    background: none;
-    border: none;
-}
-QScrollBar::add-page,
-QScrollBar::sub-page {
-    background: none;
-}
-/* Explicit QToolTip styling so tooltips render reliably on this overlay. */
-/* WHY: Qt.Tool + WA_TranslucentBackground + WindowStaysOnTopHint hits a Qt-on-Windows */
-/* corner where the default platform tooltip widget paints with a transparent backing */
-/* and becomes invisible (the text is set, but the user never sees it). Forcing an */
-/* explicit background + opaque colours via QSS makes Qt route the tooltip through */
-/* the styled-widget path, which paints reliably. */
-QToolTip {
-    background-color: #15171d;
-    color: #eee8dd;
-    border: 1px solid #8b7049;
-    border-radius: 4px;
-    padding: 7px;
-    font-size: 11px;
-    max-width: 400px;
-    /* opacity must be 255 — translucency on tooltip in this overlay setup hides it */
-    opacity: 255;
-}
-"""
