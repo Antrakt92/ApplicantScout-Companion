@@ -114,8 +114,9 @@ def _dict_to_dungeon_perf(d: dict) -> "DungeonPerf":
         if row.key_level > 0 and row.parse_percent is not None and row.run_count > 0
     ]
 
+    name = d.get("name")
     return DungeonPerf(
-        name=str(d.get("name") or "?"),
+        name=name if isinstance(name, str) and name else "?",
         parse_percent=_safe_cache_percent(d.get("parse_percent")),
         median_percent=_safe_cache_percent(d.get("median_percent")),
         key_level=_safe_nonnegative_cache_int(d.get("key_level")),
@@ -173,10 +174,10 @@ def _process_encounter_ranks(
     # spec, or spec_id=0 debug path). Without a filter, we'd silently mix the
     # applicant's other specs into the result (Blood DK getting Unholy parses,
     # etc.) — fail loud instead. Caller already logged a warning at this point.
-    if not spec_name:
+    spec_norm = _spec_norm(spec_name)
+    if not spec_norm:
         return None
 
-    spec_norm = _spec_norm(spec_name)
     spec_runs: list[dict] = []
     for r in ranks:
         if not isinstance(r, dict):

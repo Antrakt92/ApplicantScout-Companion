@@ -360,11 +360,16 @@ def _keep_conservative_mplus_bracket(
         brackets[row.key_level] = row
 
 
+def _comparable_mplus_key(level: int, target: int) -> bool:
+    return 2 <= level <= 63 and abs(level - target) <= 2
+
+
 def _choose_mplus_contextual_bracket(
     source_brackets: list[dict[int, MPlusDungeonFit]], target_key: int
 ) -> MPlusDungeonFit:
     def priority(row: MPlusDungeonFit) -> tuple[bool, float]:
-        return abs(row.key_level - target_key) <= 2, row.score
+        # A +1 placeholder near a +2 or +3 target cannot crowd out usable logs.
+        return _comparable_mplus_key(row.key_level, target_key), row.score
 
     if len(source_brackets) == 1:
         return max(source_brackets[0].values(), key=priority)
@@ -404,7 +409,9 @@ def mplus_dungeon_fit_rows(
     for index, entry in enumerate(breakdown):
         if not isinstance(entry, dict):
             continue
-        dungeon_name = str(entry.get("name") or "?")
+        dungeon_name = entry.get("name")
+        if not isinstance(dungeon_name, str):
+            continue
         group_key = normalise_dungeon_name(dungeon_name) if merge_dungeon_aliases else index
         if group_key == "":
             continue
@@ -453,12 +460,13 @@ def mplus_performance_rows(
         return rows
     _label, breakdown, _best, _median = role_mplus_view(applicant)
     entries = sorted(
-        [entry for entry in breakdown if isinstance(entry, dict)],
-        key=lambda entry: (-positive_int(entry.get("key_level")), str(entry.get("name") or "")),
+        [entry for entry in breakdown
+         if isinstance(entry, dict) and isinstance(entry.get("name"), str)],
+        key=lambda entry: (-positive_int(entry.get("key_level")), entry["name"]),
     )
     by_dungeon_key: dict[str, dict[int, MPlusDungeonFit]] = {}
     for entry in entries:
-        name = str(entry.get("name") or "").strip()
+        name = entry["name"].strip()
         key = normalise_dungeon_name(name)
         if not key:
             continue
@@ -495,11 +503,8 @@ def mplus_performance_summary(
         and any(row.key_level > 0 for row in rows)
     )
     if not contextual:
-        _label, breakdown, best, median = role_mplus_view(applicant)
-        highest = max(
-            (positive_int(entry.get("key_level")) for entry in breakdown if isinstance(entry, dict)),
-            default=0,
-        )
+        _label, _breakdown, best, median = role_mplus_view(applicant)
+        highest = max((row.key_level for row in rows), default=0)
         return MPlusPerformanceSummary(
             best=best, median=median, key_min=highest, key_max=highest,
             all_single_run=bool(rows) and all(row.run_count == 1 for row in rows),
@@ -650,8 +655,7 @@ def _mplus_scorecard_candidate_fit(
     rows = (
         [row for row in mplus_performance_rows(applicant, listing)
          if row.best_percent is not None
-         and 2 <= row.key_level <= 63
-         and abs(row.key_level - listing.key_level) <= 2]
+         and _comparable_mplus_key(row.key_level, listing.key_level)]
         if positive_int(applicant.spec_id) in SPEC_ID_TO_WCL_NAME
         else []
     )
@@ -1251,9 +1255,10 @@ def mplus_metric_text(best: object, median: object, run_count: object) -> str:
         return "—"
     median_pct = safe_percent(median)
     count = nonnegative_int(run_count)
-    best_text = f"{int(round(best_pct))}"
+    # Raw WCL colour thresholds use the unrounded percentile, unlike Fit.
+    best_text = str(int(best_pct))
     if count >= 2 and median_pct is not None:
-        return f"{best_text}/{int(round(median_pct))}"
+        return f"{best_text}/{int(median_pct)}"
     if count == 1:
         return f"{best_text} N=1"
     return best_text
