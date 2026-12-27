@@ -4016,6 +4016,10 @@ def test_watcher_retries_transient_scan_failure_without_new_filesystem_event(
     watcher._on_new_file(image_path)
 
     assert len(snapshots) == 1
+    source = snapshots[0].source
+    assert source is not None
+    assert source.stable_wait is not None and source.stable_wait >= 0
+    assert source.decode_elapsed is not None and source.decode_elapsed >= 0
     assert failures == []
     assert not image_path.exists()
 
