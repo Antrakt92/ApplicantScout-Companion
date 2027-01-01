@@ -12,7 +12,13 @@ CURRENT_RAID_ENCOUNTER_ZONE_IDS: tuple[int, ...] = (CURRENT_RAID_ZONE_ID,)
 SEASON_NAME = "Midnight Season 2"
 
 MPLUS_CATEGORY_ID = 2
+MPLUS_TARGET_KEY_MIN = 2
+MPLUS_TARGET_KEY_MAX = 50
 MYTHIC_KEYSTONE_DIFFICULTY_ID = 8
+
+
+def is_mplus_target_key(level: int) -> bool:
+    return type(level) is int and MPLUS_TARGET_KEY_MIN <= level <= MPLUS_TARGET_KEY_MAX
 
 
 def can_be_keystone_listing(category_id: int, difficulty_id: int) -> bool:

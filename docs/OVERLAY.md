@@ -17,6 +17,10 @@ zero remains a numeric estimate.
 A grouped application shows `partial` or `unknown` when any member lacks
 an estimate, while each available individual result remains visible.
 
+To compare players for a different Mythic+ level, type **2–50** in **Key**
+and press **Enter**, or use the **+** and **−** buttons. Enter **0** to follow
+the listing or the party leader's key again. A dash means no target is known.
+
 Drag the lower-right corner to resize the window. A wide window stops shrinking
 before its visible columns are squeezed below their content width. Hidden
 columns reduce the space required. Saved compact layouts and small screens

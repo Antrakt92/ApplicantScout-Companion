@@ -33,7 +33,12 @@ from applicant_scout.overlay import (
     WIRE_VERSION_REJECT_MESSAGE,
     WIRE_VERSION_REJECT_THRESHOLD,
 )
-from applicant_scout.scoring import CONTEXT_RAID, CONTEXT_UNKNOWN, detect_listing_context
+from applicant_scout.scoring import (
+    CONTEXT_MPLUS,
+    CONTEXT_RAID,
+    CONTEXT_UNKNOWN,
+    detect_listing_context,
+)
 from applicant_scout.screenshot import (
     DecodedApplicant,
     DecodedListing,
@@ -1881,6 +1886,84 @@ def test_unknown_leader_challenge_map_keeps_generic_party_listing(qtbot, tmp_pat
     assert win._tab_bar._key_spin.value() == 17
 
 
+@pytest.mark.parametrize("reset_manual", [False, True])
+def test_confirming_automatic_key_keeps_following_the_leader(qtbot, tmp_path, reset_manual):
+    state = AppState()
+    state.leader_key = LeaderKey(17, 249, "Leader-Realm")
+    state.party_members["dps-realm"] = _ready_mplus_member()
+    win = _window(tmp_path, qtbot, state)
+    win._update_title()
+    spin = win._tab_bar._key_spin
+    assert spin.value() == 17
+    if reset_manual:
+        spin.setValue(13)
+        spin.selectAll()
+        qtbot.keyClicks(spin, "0")
+    qtbot.keyClick(spin, Qt.Key.Key_Return)
+    assert win._manual_target_key is None
+    state.leader_key = LeaderKey(20, 249, "Leader-Realm")
+    win.on_roster_changed()
+    win._flush_overlay_refresh()
+    assert spin.value() == 20
+    assert win._effective_listing().key_level == 20
+
+
+def test_target_key_steps_skip_unsupported_keys(qtbot, tmp_path):
+    state = AppState()
+    state.party_members["dps-realm"] = _ready_mplus_member()
+    win = _window(tmp_path, qtbot, state)
+    bar = win._tab_bar
+    spin = bar._key_spin
+    bar._key_up_button.click()
+    assert spin.value() == 2
+    assert detect_listing_context(win._effective_listing()) == CONTEXT_MPLUS
+    qtbot.keyClick(spin, Qt.Key.Key_Down)
+    assert spin.value() == 0
+    assert win._manual_target_key is None
+    spin.selectAll()
+    qtbot.keyClicks(spin, "12")
+    qtbot.keyClick(spin, Qt.Key.Key_Return)
+    assert win._manual_target_key == 12
+    spin.setValue(50)
+    bar._key_up_button.click()
+    assert spin.value() == 50
+    assert detect_listing_context(win._effective_listing()) == CONTEXT_MPLUS
+
+
+@pytest.mark.parametrize("unsupported", ["1", "51", "99", "+1", "+51", "+99", "+150"])
+def test_invalid_typed_key_does_not_replace_valid_target(qtbot, tmp_path, unsupported):
+    state = AppState()
+    state.party_members["dps-realm"] = _ready_mplus_member()
+    win = _window(tmp_path, qtbot, state)
+    spin = win._tab_bar._key_spin
+    spin.setValue(13)
+    spin.selectAll()
+    qtbot.keyClicks(spin, unsupported)
+    qtbot.keyClick(spin, Qt.Key.Key_Return)
+    assert spin.value() == 13
+    assert win._effective_listing().key_level == 13
+
+
+@pytest.mark.parametrize("typed", ["12", "+12"])
+def test_target_key_draft_survives_an_unrelated_roster_update(qtbot, tmp_path, typed):
+    state = AppState()
+    state.leader_key = LeaderKey(17, 249, "Leader-Realm")
+    state.party_members["dps-realm"] = _ready_mplus_member()
+    win = _window(tmp_path, qtbot, state)
+    win._update_title()
+    spin = win._tab_bar._key_spin
+    spin.selectAll()
+    qtbot.keyClicks(spin, typed[:-1])
+    state.party_members["tank-realm"] = _member("tank-realm", "Tank-Realm", "TANK")
+    win.on_roster_changed()
+    win._flush_overlay_refresh()
+    assert win._manual_target_key is None
+    qtbot.keyClicks(spin, typed[-1])
+    qtbot.keyClick(spin, Qt.Key.Key_Return)
+    assert spin.text() == "+12"
+    assert win._manual_target_key == 12
+
+
 def test_manual_target_key_overrides_leader_key(qtbot, tmp_path):
     state = AppState()
     state.leader_key = LeaderKey(
@@ -2278,6 +2361,34 @@ def test_raid_group_target_column_waits_for_ready_members(qtbot, tmp_path):
 
     assert win._table.item(0, COL_H).text() == "…"
     assert win._table.item(1, COL_H).text() == "…"
+
+
+@pytest.mark.parametrize("event", ["left", "cleared", "listing"])
+@pytest.mark.parametrize("automatic", [0, 17])
+def test_target_key_draft_expires_with_its_source(qtbot, tmp_path, event, automatic):
+    state = AppState()
+    if automatic:
+        state.leader_key = LeaderKey(automatic, 249, "Leader-Realm")
+    state.party_members["dps-realm"] = _ready_mplus_member()
+    win = _window(tmp_path, qtbot, state)
+    win._update_title()
+    spin = win._tab_bar._key_spin
+    spin.selectAll()
+    qtbot.keyClicks(spin, "13")
+    if event == "listing":
+        state.listing = _listing(key_level=17)
+        win.on_listing_changed()
+    else:
+        state.party_members.clear()
+        state.leader_key = None
+        if event == "left":
+            win.on_roster_changed()
+        else:
+            win.on_cleared()
+    win._flush_overlay_refresh()
+    qtbot.keyClick(spin, Qt.Key.Key_Return)
+    assert win._manual_target_key is None
+    assert spin.value() == (17 if event == "listing" else 0)
 
 
 def test_empty_roster_clears_manual_target_key(qtbot, tmp_path):

@@ -77,11 +77,13 @@ from .constants import (
     CLASS_TEXT_COLOURS,
     CURRENT_RAID_ENCOUNTERS,
     MPLUS_CATEGORY_ID,
+    MPLUS_TARGET_KEY_MAX as MPLUS_TARGET_KEY_MAX,
     ROLE_COLOURS,
     ROLE_LABELS,
     SPEC_ID_TO_WCL_NAME,
     SPEC_SHORT_NAMES,
     can_be_keystone_listing,
+    is_mplus_target_key,
     mplus_dungeon_name_for_challenge_map_id,
     percentile_colour,
     rio_score_colour,
@@ -90,7 +92,6 @@ from .compatibility import addon_version_warning
 from .diagnostics import DiagnosticsDialog
 from .overlay_style import STYLESHEET as _STYLESHEET
 from .overlay_controls import (
-    MPLUS_TARGET_KEY_MAX as MPLUS_TARGET_KEY_MAX,
     ROLE_FILTER_RESET_TEXT as ROLE_FILTER_RESET_TEXT,
     ROLE_FILTER_RESET_SIZE as ROLE_FILTER_RESET_SIZE,
     ROLE_FILTER_RESET_TOOLTIP as ROLE_FILTER_RESET_TOOLTIP,
@@ -4882,7 +4883,10 @@ class OverlayWindow(QMainWindow):
         self._update_table_accessibility_context()
 
     def _on_target_key_changed(self, key_level: int) -> None:
-        new_key = key_level if key_level > 0 else None
+        if key_level != 0 and not is_mplus_target_key(key_level):
+            self._sync_target_key_control()
+            return
+        new_key = key_level or None
         if new_key is not None and not self._can_apply_manual_target_key():
             self._manual_target_key = None
             self._sync_target_key_control()
@@ -4895,10 +4899,10 @@ class OverlayWindow(QMainWindow):
         self._update_title()
 
     def _clear_manual_target_key(self) -> None:
-        if self._manual_target_key is None:
-            return
+        # A draft can exist without a committed override. Discard it before
+        # hiding the window, or focus loss can commit it to the next group.
         self._manual_target_key = None
-        self._sync_target_key_control()
+        self._sync_target_key_control(reset_edit=True)
 
     def _can_apply_manual_target_key(self) -> bool:
         if self._party_roster_is_raid():
@@ -5099,12 +5103,8 @@ class OverlayWindow(QMainWindow):
             self._last_raid_listing = None
         if not self.isVisible():
             self._initialize_source_tab()
-        if (
-            self._manual_target_key is not None
-            and (
-                not self._can_apply_manual_target_key()
-                or (listing_changed and listing is not None and listing.key_level > 0)
-            )
+        if not self._can_apply_manual_target_key() or (
+            listing_changed and listing is not None and listing.key_level > 0
         ):
             self._clear_manual_target_key()
         self._schedule_overlay_refresh(
@@ -5890,14 +5890,14 @@ class OverlayWindow(QMainWindow):
             return self._last_raid_listing
         return listing
 
-    def _sync_target_key_control(self) -> None:
+    def _sync_target_key_control(self, *, reset_edit: bool = False) -> None:
         show_key_control = self._can_apply_manual_target_key()
+        listing = self._effective_listing() if show_key_control else None
+        self._tab_bar.set_target_key(
+            listing.key_level if listing is not None else 0,
+            reset_edit=reset_edit or not show_key_control,
+        )
         self._tab_bar.set_target_key_visible(show_key_control)
-        if not show_key_control:
-            self._tab_bar.set_target_key(0)
-            return
-        listing = self._effective_listing()
-        self._tab_bar.set_target_key(listing.key_level if listing is not None else 0)
 
     def _resolve_visible_id(self) -> str | None:
         """Resolve which row should feed the info panel.

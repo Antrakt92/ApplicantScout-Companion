@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QSize, Qt, Signal
-from PySide6.QtGui import QIcon, QKeyEvent
+from PySide6.QtGui import QIcon, QKeyEvent, QValidator
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
@@ -17,10 +17,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .constants import ALL_ROLES, ROLE_GLYPHS, ROLE_LABELS
+from .constants import (
+    ALL_ROLES,
+    MPLUS_TARGET_KEY_MAX,
+    MPLUS_TARGET_KEY_MIN,
+    ROLE_GLYPHS,
+    ROLE_LABELS,
+    is_mplus_target_key,
+)
 from .overlay_presenters import count_phrase as _count_phrase
 
-MPLUS_TARGET_KEY_MAX = 99
 ROLE_ICON_SIZE = QSize(16, 16)
 ROLE_ICON_FILES = {
     "TANK": "role_tank.png",
@@ -62,6 +68,31 @@ def _widget_has_focus(widget: QWidget) -> bool:
     return focus is not None and (focus is widget or widget.isAncestorOf(focus))
 
 
+class _TargetKeySpinBox(QSpinBox):
+    """Zero follows the group. Only playable levels can override it."""
+
+    def validate(self, text: str, pos: int, /) -> tuple[QValidator.State, str, int]:
+        # Qt keeps its own prefix when a user types or pastes "+12".
+        if text.startswith("++"):
+            text, pos = text[1:], max(0, pos - 1)
+        digits = text.removeprefix(self.prefix()).strip()
+        # Allow the first digit of +12. Treat an unsupported level as an
+        # unfinished edit so typing +51 cannot silently commit +5 instead.
+        if digits.isdecimal():
+            level = int(digits) if len(digits) <= 2 else -1
+            if level and not is_mplus_target_key(level):
+                return QValidator.State.Intermediate, text, pos
+        return super().validate(text, pos)
+
+    def stepBy(self, steps: int, /) -> None:
+        self.interpretText()
+        if steps > 0 and self.value() == 0:
+            steps += MPLUS_TARGET_KEY_MIN - 1
+        elif steps < 0 and self.value() + steps < MPLUS_TARGET_KEY_MIN:
+            steps -= MPLUS_TARGET_KEY_MIN - 1
+        super().stepBy(steps)
+
+
 class SourceTabBar(QWidget):
     tabChanged = Signal(str)
     keyChanged = Signal(int)
@@ -101,9 +132,10 @@ class SourceTabBar(QWidget):
         key_layout = QHBoxLayout(self._key_control)
         key_layout.setContentsMargins(0, 0, 0, 0)
         key_layout.setSpacing(0)
-        self._key_spin = QSpinBox()
+        self._key_spin = _TargetKeySpinBox()
         self._key_spin.setObjectName("targetKeySpin")
         self._key_spin.setRange(0, MPLUS_TARGET_KEY_MAX)
+        self._key_spin.setKeyboardTracking(False)
         self._key_spin.setSpecialValueText("—")
         self._key_spin.setPrefix("+")
         self._key_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
@@ -117,10 +149,12 @@ class SourceTabBar(QWidget):
         self._key_spin.setFixedWidth(64)
         self._key_spin.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._key_spin.setAccessibleName("Manual Mythic Plus target key")
-        self._key_spin.setAccessibleDescription(
-            "Use Up or Down to set the current Mythic Plus key level. Zero means unknown."
+        key_help = (
+            f"Target Mythic+ key for Fit. Use Up or Down, or enter "
+            f"{MPLUS_TARGET_KEY_MIN}–{MPLUS_TARGET_KEY_MAX}. Enter 0 to follow the group."
         )
-        self._key_spin.setToolTip("Target Mythic+ key for Fit.")
+        self._key_spin.setAccessibleDescription(key_help)
+        self._key_spin.setToolTip(key_help)
         key_spin_font = self._key_spin.font()
         key_spin_font.setBold(True)
         self._key_spin.setFont(key_spin_font)
@@ -277,8 +311,10 @@ class SourceTabBar(QWidget):
         if emit:
             self.tabChanged.emit(key)
 
-    def set_target_key(self, key_level: int) -> None:
-        key_level = max(0, min(MPLUS_TARGET_KEY_MAX, int(key_level)))
+    def set_target_key(self, key_level: int, *, reset_edit: bool = False) -> None:
+        key_level = key_level if is_mplus_target_key(key_level) else 0
+        if not reset_edit and self._key_spin.value() == key_level:
+            return
         was_blocked = self._key_spin.blockSignals(True)
         self._key_spin.setValue(key_level)
         self._key_spin.blockSignals(was_blocked)

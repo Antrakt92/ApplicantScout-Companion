@@ -10,6 +10,7 @@ from .constants import (
     MPLUS_ENCOUNTERS,
     SPEC_ID_TO_WCL_NAME,
     can_be_keystone_listing,
+    is_mplus_target_key,
     mplus_dungeon_name_for_activity_id,
     percentile_colour,
 )
@@ -161,8 +162,7 @@ def detect_listing_context(listing: Listing | None) -> str:
         return CONTEXT_UNKNOWN
     if (
         can_be_keystone_listing(listing.category_id, listing.difficulty_id)
-        and type(listing.key_level) is int
-        and 2 <= listing.key_level <= 50
+        and is_mplus_target_key(listing.key_level)
     ):
         return CONTEXT_MPLUS
     if listing.difficulty_id in RAID_TARGET_BY_DIFFICULTY_ID:
@@ -572,7 +572,7 @@ def _has_specific_mplus_dungeon(listing: Listing) -> bool:
 def _rio_summary_key_level(value: object) -> int:
     # The addon normalizes summary and captured target keys to this domain.
     level = positive_int(value)
-    return level if 2 <= level <= 50 else 0
+    return level if is_mplus_target_key(level) else 0
 
 
 def _rio_summary_profile_available(applicant: Applicant) -> bool:
