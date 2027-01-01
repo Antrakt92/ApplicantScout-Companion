@@ -1,5 +1,20 @@
 # ApplicantScout Companion Release Notes
 
+## 0.26.1 - 01-Jan-2027 — More consistent Mythic+ results
+
+Paired release with ApplicantScout addon `0.14.16`.
+
+Supports Retail 12.1.7. The screenshot and QR format remains compatible with previous supported versions.
+
+### Fixed
+
+- Keep Fit and dungeon details consistent when logs overlap or a player has only one recorded run. When displayed scores and timed coverage tie, favor players with broader logged experience.
+- Refresh Fit when the source of timed runs changes. Keep timed runs visible ahead of missed timers.
+- Accept manual keys from +2 to +50 and use 0 to return to automatic selection. Invalid entries such as +51 no longer turn into +5. Leaving a party clears unfinished edits.
+- Process screenshots with matching timestamps in the same order at startup and during play so cleared applicants stay cleared.
+- Refresh the folder and watcher status when you reopen diagnostics.
+- Protect pending settings when quitting or installing an update. If a save is still in progress, retry the action once it finishes.
+
 ## 0.26.0 - 27-Dec-2026 — Open Party before the first QR
 
 Paired release with ApplicantScout addon `0.14.15`.
