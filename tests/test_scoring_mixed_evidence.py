@@ -5,6 +5,7 @@ from dataclasses import asdict, replace
 import pytest
 
 from applicant_scout.constants import MPLUS_ENCOUNTERS
+from applicant_scout.overlay_presenters import rio_dungeon_rows_by_name
 from applicant_scout.scoring import (
     candidate_fit,
     mplus_performance_rows,
@@ -38,6 +39,52 @@ def _target(key):
 
 def _bracket(level, value):
     return dict(key_level=level, parse_percent=value, median_percent=value, run_count=3)
+
+
+@pytest.mark.parametrize("runs", [0, 1, None])
+def test_hidden_single_run_median_cannot_change_fit(runs):
+    row = dict(name="Skyreach", key_level=10, parse_percent=80, run_count=runs)
+    target = _target(10)
+    baseline = _member([row])
+    stale = _member([dict(row, median_percent=5)])
+    assert mplus_performance_summary(stale, target).median is None
+    assert candidate_fit(stale, target).wcl_score == candidate_fit(baseline, target).wcl_score
+    partner = replace(baseline, applicant_id="1:2", name="Partner-Realm")
+    assert package_fit([stale, partner], target).score == package_fit(
+        [baseline, partner], target
+    ).score
+    for listing in (target, None):
+        [selected] = mplus_performance_rows(stale, listing)
+        assert [selected] == mplus_performance_rows(baseline, listing)
+        assert selected.median_percent == (80 if runs == 1 else None)
+    assert stale.mplus_dps_breakdown[0]["median_percent"] == 5
+
+
+@pytest.mark.parametrize("median", [35, 49])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_hidden_median_cannot_switch_key_when_dungeon_aliases_overlap(reverse, median):
+    single = dict(key_level=10, parse_percent=49, run_count=1)
+    higher = dict(key_level=11, parse_percent=42, run_count=3)
+    rows = [
+        dict(name="Skyreach", brackets=[dict(single, median_percent=median), higher]),
+        dict(name=" SKYREACH ", brackets=[single]),
+    ]
+    member = _member(rows[::-1] if reverse else rows)
+    target = _target(10)
+    [shown] = mplus_performance_rows(member, target)
+    assert (shown.key_level, shown.text) == (10, "49 N=1")
+    assert candidate_fit(member, target).wcl_run_count == 1
+
+
+@pytest.mark.parametrize("invalid", [
+    {"timed": False}, {"upgrades": 0}, {"chests": 0}, {"key_level": 64},
+])
+def test_untimed_key_cannot_replace_timed_dungeon_in_panel(invalid):
+    member = _member([])
+    timed = dict(name="Skyreach", key_level=9, timed=True)
+    member.rio_dungeons = [timed, {**timed, "key_level": 13, **invalid}]
+    target = _target(10)
+    assert rio_dungeon_rows_by_name(member, target)["skyreach"]["key_level"] == 9
 
 
 @pytest.mark.parametrize("target", [2, 3])

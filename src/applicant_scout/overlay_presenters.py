@@ -26,10 +26,10 @@ from .scoring import (
     mplus_performance_rows,
     mplus_performance_summary,
     mplus_metric_text,
-    nonnegative_int,
     normalise_dungeon_name,
     positive_int,
     raid_performance_score,
+    rio_timed_row_key_level,
     safe_percent,
     wcl_scope_usable,
 )
@@ -298,12 +298,6 @@ def raid_target_key_for_listing(listing: Listing | None) -> str:
     return RAID_TARGET_BY_DIFFICULTY_ID.get(listing.difficulty_id, "")
 
 
-def mplus_run_count(entry: object) -> int:
-    if not isinstance(entry, dict):
-        return 0
-    return nonnegative_int(entry.get("run_count"))
-
-
 def mplus_sort_key(entry: dict) -> tuple[int, str]:
     name = entry.get("name")
     return (-mplus_key_level(entry), str(name or ""))
@@ -335,7 +329,7 @@ def rio_dungeon_rows_by_name(
         if not isinstance(raw_name, str):
             continue
         name = raw_name.strip()
-        key = positive_int(entry.get("key_level"))
+        key = rio_timed_row_key_level(entry)
         row_key = rio_dungeon_row_key(name, listing)
         if not name or not row_key or key <= 0:
             continue
@@ -515,13 +509,7 @@ def mplus_metric_display_text(
     best: object, median: object, run_count: object, *, headline: bool = False
 ) -> str:
     """Keep summary cells numeric; show sample counts in the dungeon details."""
-    # Flooring keeps the displayed percentile in the same band as its raw colour.
-    best_pct, median_pct = safe_percent(best), safe_percent(median)
-    text = mplus_metric_text(
-        int(best_pct) if best_pct is not None else None,
-        int(median_pct) if median_pct is not None else None,
-        run_count,
-    )
+    text = mplus_metric_text(best, median, run_count)
     return text.replace(" N=1", "" if headline else " 1 run")
 
 

@@ -60,14 +60,15 @@ def _safe_nonnegative_finite_float(v) -> Optional[float]:
     return f
 
 
-def _safe_nonnegative_cache_int(v) -> int:
-    if isinstance(v, bool) or v is None:
+def nonnegative_int(value: object) -> int:
+    """Parse bounded evidence counts and identifiers, using zero for missing data."""
+    if isinstance(value, bool) or value is None:
         return 0
-    if isinstance(v, int):
-        return v if v >= 0 and v.bit_length() <= 63 else 0
-    if isinstance(v, str) and len(v) <= 19 and v.isdecimal():
+    if isinstance(value, int):
+        return value if value >= 0 and value.bit_length() <= 63 else 0
+    if isinstance(value, str) and len(value) <= 19 and value.isdecimal():
         try:
-            parsed = int(v)
+            parsed = int(value)
         except (ValueError, OverflowError):
             return 0
         return parsed if parsed.bit_length() <= 63 else 0
@@ -85,10 +86,10 @@ def _dict_to_key_bracket_perf(d: dict) -> "KeyBracketPerf":
     if not isinstance(d, dict):
         return KeyBracketPerf(key_level=0, parse_percent=None)
     return KeyBracketPerf(
-        key_level=_safe_nonnegative_cache_int(d.get("key_level")),
+        key_level=nonnegative_int(d.get("key_level")),
         parse_percent=_safe_cache_percent(d.get("parse_percent")),
         median_percent=_safe_cache_percent(d.get("median_percent")),
-        run_count=_safe_nonnegative_cache_int(d.get("run_count")),
+        run_count=nonnegative_int(d.get("run_count")),
     )
 
 
@@ -119,8 +120,8 @@ def _dict_to_dungeon_perf(d: dict) -> "DungeonPerf":
         name=name if isinstance(name, str) and name else "?",
         parse_percent=_safe_cache_percent(d.get("parse_percent")),
         median_percent=_safe_cache_percent(d.get("median_percent")),
-        key_level=_safe_nonnegative_cache_int(d.get("key_level")),
-        run_count=_safe_nonnegative_cache_int(d.get("run_count")),
+        key_level=nonnegative_int(d.get("key_level")),
+        run_count=nonnegative_int(d.get("run_count")),
         brackets=brackets,
     )
 
@@ -200,7 +201,7 @@ def _process_encounter_ranks(
     by_key: dict[int, list[float]] = {}
     for r in spec_runs:
         bd = r.get("bracketData")
-        if not isinstance(bd, int) or _safe_nonnegative_cache_int(bd) <= 0:
+        if not isinstance(bd, int) or nonnegative_int(bd) <= 0:
             continue
         rp = r.get("rankPercent")
         if isinstance(rp, bool) or not isinstance(rp, (int, float)):
@@ -266,7 +267,7 @@ def _compute_mplus_headline(
     medians: list[float] = []
     for dungeon, _best in included:
         median = _safe_cache_percent(dungeon.median_percent)
-        if _safe_nonnegative_cache_int(dungeon.run_count) < 2 or median is None:
+        if nonnegative_int(dungeon.run_count) < 2 or median is None:
             return best_avg, None
         medians.append(median)
     median_avg = sum(medians) / len(medians) if medians else None

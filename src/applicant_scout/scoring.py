@@ -17,16 +17,14 @@ from .constants import (
 from .state import Applicant, Listing
 from .wcl_cache_store import sanitize_raid_evidence
 from .wcl_availability import METRIC_SCOPES, UNUSABLE_AVAILABILITY_STATES
+from .wcl_performance import nonnegative_int as nonnegative_int
 
 
 CONTEXT_MPLUS = "mplus"
 CONTEXT_RAID = "raid"
 CONTEXT_UNKNOWN = "unknown"
 
-MPLUS_LIMIT_SCORE_ONLY = "score_only"
 MPLUS_LIMIT_NO_RELEVANT_WCL = "no_relevant_wcl"
-MPLUS_LIMIT_LOW_WCL = "low_wcl"
-MPLUS_LIMIT_WEAK_WCL = "weak_wcl"
 MPLUS_LIMIT_BELOW_TARGET = "below_target"
 MPLUS_LIMIT_SPARSE_COVERAGE = "sparse_coverage"
 MPLUS_LIMIT_NO_SAME_DUNGEON = "no_same_dungeon"
@@ -417,24 +415,9 @@ def mplus_dungeon_fit_rows(
             continue
         brackets: dict[int, MPlusDungeonFit] = {}
         for bracket in _iter_mplus_brackets(entry):
-            fit = _mplus_bracket_fit(bracket, listing.key_level)
-            if fit is None:
+            row = _mplus_bracket_row(dungeon_name, bracket, target_key=listing.key_level)
+            if row is None:
                 continue
-            key_level = positive_int(bracket.get("key_level"))
-            text = _bracket_metric_text(bracket)
-            best_percent = safe_percent(bracket.get("parse_percent"))
-            row = MPlusDungeonFit(
-                dungeon_name=dungeon_name,
-                key_level=key_level,
-                score=fit,
-                text=text,
-                # The row is ordered by context fit, but the badge text is the
-                # raw WCL percentile. Keep the colour tied to the printed value.
-                colour=percentile_colour(best_percent),
-                best_percent=best_percent,
-                median_percent=safe_percent(bracket.get("median_percent")),
-                run_count=nonnegative_int(bracket.get("run_count")),
-            )
             # Compare all observations of a key before choosing a displayed
             # bracket. Selecting one bracket per entry first can hide a weaker
             # duplicate inside the same record or under an alias.
@@ -470,18 +453,9 @@ def mplus_performance_rows(
         key = normalise_dungeon_name(name)
         if not key:
             continue
-        best = safe_percent(entry.get("parse_percent"))
-        row = MPlusDungeonFit(
-            dungeon_name=name,
-            key_level=positive_int(entry.get("key_level")),
-            score=best if best is not None else 0.0,
-            text=_bracket_metric_text(entry),
-            colour=percentile_colour(best) if best is not None else "#2a2a33",
-            best_percent=best,
-            median_percent=safe_percent(entry.get("median_percent")),
-            run_count=nonnegative_int(entry.get("run_count")),
-        )
-        _keep_conservative_mplus_bracket(by_dungeon_key.setdefault(key, {}), row)
+        row = _mplus_bracket_row(name, entry)
+        if row is not None:
+            _keep_conservative_mplus_bracket(by_dungeon_key.setdefault(key, {}), row)
     return [
         max(brackets.values(), key=lambda row: (row.best_percent is not None, row.key_level))
         for brackets in by_dungeon_key.values()
@@ -614,7 +588,7 @@ def _rio_captured_dungeon_identity(applicant: Applicant) -> str:
     return normalise_dungeon_name(name)
 
 
-def _rio_timed_row_key_level(entry: dict) -> int:
+def rio_timed_row_key_level(entry: dict) -> int:
     # Local RIO's six-bit key field is independent of the addon's summary cap.
     if "timed" in entry and entry["timed"] is not True:
         return 0
@@ -824,7 +798,7 @@ def _mplus_rio_dungeon_key_levels(
         dungeon_key = normalise_dungeon_name(entry.get("name"))
         if not dungeon_key:
             continue
-        level = _rio_timed_row_key_level(entry)
+        level = rio_timed_row_key_level(entry)
         if level <= 0:
             continue
         by_dungeon[dungeon_key] = max(by_dungeon.get(dungeon_key, 0), level)
@@ -1107,16 +1081,36 @@ def _iter_mplus_brackets(entry: dict) -> Iterable[dict]:
     yield entry
 
 
-def _mplus_bracket_fit(bracket: dict, target_key: int) -> float | None:
+def _mplus_bracket_row(
+    dungeon_name: str, bracket: dict, *, target_key: int | None = None
+) -> MPlusDungeonFit | None:
     key_level = positive_int(bracket.get("key_level"))
     best = safe_percent(bracket.get("parse_percent"))
-    if key_level <= 0 or target_key <= 0 or best is None:
-        return None
-    median = safe_percent(bracket.get("median_percent"))
     run_count = nonnegative_int(bracket.get("run_count"))
-    delta = key_level - target_key
-    score = _mplus_performance_score(best, median, run_count) + _key_delta_bonus(delta)
-    return _clamp(score, 0.0, _lower_key_fit_cap(delta))
+    # A cached median without repeat runs must not affect Fit, the displayed
+    # bracket or the tie-break between multiple records of the same dungeon.
+    median = safe_percent(bracket.get("median_percent")) if run_count >= 2 else None
+    if target_key is None:
+        score = best if best is not None else 0.0
+    else:
+        if key_level <= 0 or best is None:
+            return None
+        delta = key_level - target_key
+        raw = _mplus_performance_score(best, median, run_count) + _key_delta_bonus(delta)
+        score = _clamp(raw, 0.0, _lower_key_fit_cap(delta))
+    return MPlusDungeonFit(
+        dungeon_name=dungeon_name,
+        key_level=key_level,
+        score=score,
+        text=mplus_metric_text(best, median, run_count),
+        # Colour follows the printed raw percentile, even when sorted by Fit.
+        colour=percentile_colour(best) if best is not None else "#2a2a33",
+        best_percent=best,
+        # A single observation is its own median in the raw WCL row. Its
+        # value is already compared as best and adds no independent evidence.
+        median_percent=best if run_count == 1 else median,
+        run_count=run_count,
+    )
 
 
 def _mplus_performance_score(
@@ -1259,14 +1253,6 @@ def mplus_metric_text(best: object, median: object, run_count: object) -> str:
     return best_text
 
 
-def _bracket_metric_text(bracket: dict) -> str:
-    return mplus_metric_text(
-        bracket.get("parse_percent"),
-        bracket.get("median_percent"),
-        bracket.get("run_count"),
-    )
-
-
 def safe_percent(value: object) -> float | None:
     if isinstance(value, bool) or value is None:
         return None
@@ -1281,23 +1267,7 @@ def safe_percent(value: object) -> float | None:
     return pct
 
 
-def nonnegative_int(value: object) -> int:
-    if isinstance(value, bool) or value is None:
-        return 0
-    if isinstance(value, int):
-        return value if value >= 0 and value.bit_length() <= 63 else 0
-    if isinstance(value, str) and len(value) <= 19 and value.isdecimal():
-        try:
-            parsed = int(value)
-        except (ValueError, OverflowError):
-            return 0
-        return parsed if parsed.bit_length() <= 63 else 0
-    return 0
-
-
-def positive_int(value: object) -> int:
-    parsed = nonnegative_int(value)
-    return parsed if parsed > 0 else 0
+positive_int = nonnegative_int
 
 
 def normalise_dungeon_name(value: object) -> str:

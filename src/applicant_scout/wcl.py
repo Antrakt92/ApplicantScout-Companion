@@ -30,7 +30,7 @@ from .wcl_performance import (
     _dict_to_key_bracket_perf as _dict_to_key_bracket_perf,
     _process_encounter_ranks,
     _safe_cache_percent,
-    _safe_nonnegative_cache_int,
+    nonnegative_int as _safe_nonnegative_cache_int,
     _safe_nonnegative_finite_float,
     _spec_norm,
 )
