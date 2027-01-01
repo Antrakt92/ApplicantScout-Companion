@@ -17,7 +17,7 @@ class DeletedDialog:
         raise AssertionError(f"Inactive dialog was accessed: {name}")
 
 
-def _callbacks(cfg, *, active=None, commit=None):
+def _callbacks(cfg, *, active=None, commit=None, dialog=None):
     """Compile unchanged callback bodies inside their required lexical scope."""
     tree = ast.parse(Path(main_mod.__file__).read_text(encoding="utf-8"))
     names = {
@@ -62,7 +62,8 @@ def build(cfg, dialog, settings_dialog):
         namespace["_commit_settings_apply"] = commit
     ast.fix_missing_locations(template)
     exec(compile(template, "<settings-dialog-production-callbacks>", "exec"), namespace)
-    return (*namespace["build"](cfg, DeletedDialog(), active), shortcuts)
+    original = DeletedDialog() if dialog is None else dialog
+    return (*namespace["build"](cfg, original, active), shortcuts)
 
 
 def _config(tmp_path):
@@ -73,6 +74,48 @@ def _config(tmp_path):
         config_path=tmp_path / "config" / "config.env",
         screenshots_path=tmp_path / "Screenshots", sync_with_wow=False,
     )
+
+
+@pytest.mark.parametrize("new_edit", ["invalid", "changed-folder"])
+def test_older_commit_updates_runtime_without_acknowledging_newer_edits(
+    qtbot, tmp_path, monkeypatch, new_edit,
+):
+    cfg = _config(tmp_path)
+    dialog = main_mod.SettingsDialog(cfg)
+    qtbot.addWidget(dialog)
+    monkeypatch.setattr(dialog, "_start_screenshots_validation", lambda _path: None)
+
+    def commit(ctx):
+        return SimpleNamespace(
+            cfg=new_cfg, auth=ctx.auth, watcher=ctx.watcher,
+            current_screenshots_dir=new_cfg.screenshots_path,
+            wow_exit_timer=None, overrides=[],
+        )
+
+    ready, _, busy, state, _ = _callbacks(cfg, active=dialog, commit=commit, dialog=dialog)
+    submitted = []
+    dialog.valuesChanged.connect(submitted.append)
+    dialog.valuesChanged.connect(lambda _: busy())
+    dialog.region_combo.setCurrentText("US")
+    assert dialog.flush_pending_values()
+    if new_edit == "invalid":
+        dialog.client_id_edit.clear()
+        expected = "WCL Client ID and Secret are required."
+    else:
+        dialog.screenshots_edit.setText(str(tmp_path / "new" / "_retail_" / "Screenshots"))
+        dialog.region_combo.setCurrentText("KR")
+        expected = "Checking Screenshots folder..."
+    assert not dialog.prepare_quit()
+    assert dialog.status_label.text() == expected
+
+    # A previous form or a partial save still completes its disk operation.
+    new_cfg = main_mod.replace(cfg, region=submitted[-1].region)
+    prepared = SimpleNamespace(new_cfg=new_cfg)
+    ready(main_mod._SettingsApplyOutcome(1, True, prepared, submitted[-1], False, None))
+    assert state()[0] is new_cfg
+    assert dialog.status_label.text() == expected
+    assert not main_mod._flush_settings_before_update(dialog)
+    assert not dialog.prepare_quit()
 
 
 @pytest.mark.parametrize("active", [None, "replacement-dialog"])

@@ -2911,7 +2911,9 @@ def _notify_update_failure(
 def _flush_settings_before_update(settings_dialog: object | None) -> bool:
     if settings_dialog is None:
         return True
-    flush = getattr(settings_dialog, "flush_pending_values", None)
+    flush = getattr(settings_dialog, "flush_before_exit", None)
+    if not callable(flush):
+        flush = getattr(settings_dialog, "flush_pending_values", None)
     if not callable(flush):
         return True
     return bool(flush())
@@ -4680,7 +4682,7 @@ class _CoalescedSettingsApplier(QObject):
                 self._busy = False
             self._pump()
 
-    def _idle(self) -> bool:
+    def is_idle(self) -> bool:
         with self._lock:
             return (
                 not self._busy
@@ -4692,12 +4694,12 @@ class _CoalescedSettingsApplier(QObject):
         """Pump events until the pipeline is idle. GUI thread only."""
         deadline = time.monotonic() + timeout_s
         while True:
-            if self._idle():
+            if self.is_idle():
                 return True
             if QApplication.instance() is None:
                 return False
             QApplication.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 50)
-            if self._idle():
+            if self.is_idle():
                 return True
             if time.monotonic() >= deadline:
                 return False
@@ -5999,6 +6001,7 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 check_updates=_check_updates_with_handoff,
                 cancel_update=_cancel_update_download,
+                settings_apply_idle=settings_applier.is_idle,
                 wow_startup_state=wow_sync_startup_state,
                 hide_to_tray_on_close=tray_controller is not None,
                 parent=window,
@@ -6115,7 +6118,9 @@ def main(argv: list[str] | None = None) -> int:
                 wow_exit_timer = result.wow_exit_timer
                 if startup_shortcut_changed:
                     _request_startup_shortcut(cfg.sync_with_wow)
-                if not dialog_active:
+                # The runtime may accept a valid older snapshot while the user
+                # edits the form. Never clear a newer error or pending probe.
+                if not dialog_active or dialog.values() != values:
                     return
                 dialog.report_values_apply_result(True)
                 overrides = result.overrides

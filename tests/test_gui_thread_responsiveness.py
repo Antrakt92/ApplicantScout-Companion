@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import weakref
 
 import pytest
-from PySide6.QtCore import QProcess
+from PySide6.QtCore import QProcess, QTimer
 from PySide6.QtWidgets import QApplication
 
 import applicant_scout.__main__ as main_mod
@@ -139,6 +139,54 @@ def test_apply_pipeline_reports_worker_failure_and_recovers(
     workers.pop(0)()
     assert len(commits) == 2
     assert commits[1].ok is True
+
+
+@pytest.mark.parametrize("source", ["dialog", "tray", "quit"])
+def test_exit_waits_for_async_save_and_survives_write_failure(
+    qtbot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str,
+):
+    cfg = main_mod.replace(_dialog_cfg(tmp_path), config_path=tmp_path / "config/config.env")
+    workers = []
+    applier = _applier(monkeypatch, cfg, workers.append)
+    dialog = SettingsDialog(
+        cfg, check_updates=lambda: "offline fixture", settings_apply_idle=applier.is_idle,
+    )
+    qtbot.addWidget(dialog)
+    dialog.set_update_available("v0.2.0")
+    started = []
+    monkeypatch.setattr(dialog, "_start_async_action", lambda **_kwargs: None)
+    dialog.updateStarted.connect(lambda: started.append(True))
+    dialog.valuesChanged.connect(lambda values: applier.submit(values, apply_credentials=False))
+    applier.configure(on_ready=lambda outcome: dialog.report_values_apply_result(outcome.ok))
+
+    def attempt():
+        if source == "tray":
+            return main_mod._flush_settings_before_update(dialog)
+        if source == "quit":
+            return dialog.prepare_quit()
+        dialog.update_button.click()
+        return bool(started)
+
+    def fail_write(*_args, **_kwargs):
+        raise OSError("synthetic write failure")
+
+    try:
+        dialog.region_combo.setCurrentText("US")
+        assert not attempt()
+        assert not attempt()
+        assert dialog.status_label.text() == settings_mod.SETTINGS_SAVE_PENDING_MESSAGE
+        assert len(workers) == 1
+        with monkeypatch.context() as failing:
+            failing.setattr(main_mod, "_persist_settings_values", fail_write)
+            workers.pop()()
+        assert applier.is_idle()
+        assert not attempt()
+        dialog.region_combo.setCurrentText("KR")
+        assert not attempt()
+        workers.pop()()
+        assert attempt()
+    finally:
+        dialog._cancel_screenshots_validation_process()
 
 
 def test_apply_pipeline_drain_waits_for_idle(
@@ -299,8 +347,8 @@ class FakeProbeProcess:
         self.delete_later_calls += 1
 
 
-def _stuck_probe_helper(tmp_path: Path, name: str = "stuck_probe.py") -> Path:
-    helper = tmp_path / name
+def _controlled_probe_helper(tmp_path: Path) -> Path:
+    helper = tmp_path / "controlled_probe.py"
     helper.write_text(
         "\n".join(
             (
@@ -310,7 +358,9 @@ def _stuck_probe_helper(tmp_path: Path, name: str = "stuck_probe.py") -> Path:
                 "import tempfile",
                 "import time",
                 "token = sys.argv[2]",
-                "time.sleep(30)",
+                "deadline = time.monotonic() + 30",
+                "while not Path(sys.argv[3]).exists() and time.monotonic() < deadline:",
+                "    time.sleep(0.01)",
                 "result = Path(tempfile.gettempdir()) / f'applicant-scout-path-probe-{token}.json'",
                 "result.write_text(json.dumps({'warning': None}), encoding='utf-8')",
             )
@@ -363,19 +413,18 @@ def test_settings_saves_unrelated_fields_while_screenshots_probe_pending(
     assert stuck.wait_for_finished_calls == [1000]
 
 
-def test_update_check_proceeds_while_screenshots_probe_pending_real_process(
-    qtbot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("edit_folder", [False, True], ids=["startup", "edited"])
+def test_update_during_real_folder_probe(
+    qtbot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edit_folder: bool,
 ):
-    # H3: the pre-action flush snapshots values and returns immediately; a
-    # pending screenshots probe no longer stalls the update worker start.
-    # Real-process integration: covers the actual QProcess pending path
-    # while the fake-based sibling above asserts the same M3 semantics
-    # deterministically.
-    helper = _stuck_probe_helper(tmp_path, "stuck_probe_update.py")
+    # A startup probe must not delay an update. A changed folder must be
+    # validated before the installer can close the app. Neither case blocks Qt.
+    helper = _controlled_probe_helper(tmp_path)
+    release = tmp_path / "release"
     monkeypatch.setattr(
         settings_mod,
         "_screenshots_path_probe_program_args",
-        lambda raw_path, token: (sys.executable, [str(helper), raw_path, token]),
+        lambda raw_path, token: (sys.executable, [str(helper), raw_path, token, str(release)]),
     )
     entered = threading.Event()
 
@@ -387,17 +436,37 @@ def test_update_check_proceeds_while_screenshots_probe_pending_real_process(
     qtbot.addWidget(dialog)
     dialog.set_update_available("v0.2.0")
     saved = []
+    started = []
     dialog.valuesChanged.connect(saved.append)
+    dialog.updateStarted.connect(lambda: started.append(True))
     try:
-        dialog.screenshots_edit.setText(
-            str(tmp_path / "fresh" / "_retail_" / "Screenshots")
-        )
+        original = dialog.screenshots_edit.text()
+        folder = str(tmp_path / "fresh" / "_retail_" / "Screenshots")
+        if edit_folder:
+            dialog.screenshots_edit.setText(folder)
+        dialog._flush_screenshots_warning()
+        process = dialog._screenshots_validation_process
+        assert process is not None
+        qtbot.waitUntil(lambda: process.state() == QProcess.ProcessState.Running)
         dialog.region_combo.setCurrentText("US")
         dialog.update_button.click()
 
+        assert [(v.region, v.screenshots_path) for v in saved] == [("US", original)]
+        if edit_folder:
+            assert started == [] and not entered.is_set()
+            assert dialog.status_label.text() == settings_mod.SCREENSHOTS_VALIDATION_PENDING_MESSAGE
+            tick = []
+            QTimer.singleShot(0, lambda: tick.append(True))
+            qtbot.waitUntil(lambda: bool(tick))
+            assert process.state() == QProcess.ProcessState.Running
+            release.touch()
+            qtbot.waitUntil(lambda: len(saved) == 2, timeout=10000)
+            assert (saved[-1].region, saved[-1].screenshots_path) == ("US", folder)
+            dialog.update_button.click()
+        else:
+            assert process.state() == QProcess.ProcessState.Running
+        assert started == [True]
         assert entered.wait(10)
-        qtbot.waitUntil(lambda: bool(saved), timeout=10000)
-        assert saved[-1].region == "US"
     finally:
         dialog._cancel_screenshots_validation_process()
 

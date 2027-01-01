@@ -970,6 +970,53 @@ def test_prepare_quit_waits_for_path_after_unrelated_autosave(qtbot, tmp_path, m
         dialog._cancel_screenshots_validation_process()
 
 
+@pytest.mark.parametrize("source", ["dialog", "tray"])
+@pytest.mark.parametrize("autosaved", [False, True])
+def test_update_waits_for_current_folder_then_retries(
+    qtbot, tmp_path, monkeypatch, source, autosaved,
+):
+    from applicant_scout.__main__ import _flush_settings_before_update
+
+    dialog = SettingsDialog(_cfg(tmp_path), check_updates=lambda: "offline fixture")
+    qtbot.addWidget(dialog)
+    monkeypatch.setattr(settings_mod, "QProcess", FakeProbeProcess)
+    monkeypatch.setattr(dialog, "_start_async_action", lambda **_kwargs: None)
+    dialog.set_update_available("v0.2.0")
+    saved = []
+    started = []
+    dialog.valuesChanged.connect(lambda values: saved.append(values.screenshots_path))
+    dialog.updateStarted.connect(lambda: started.append(True))
+
+    def attempt():
+        if source == "tray":
+            return _flush_settings_before_update(dialog)
+        dialog.update_button.click()
+        return bool(started)
+
+    try:
+        old_path = dialog.screenshots_edit.text()
+        old_generation = dialog._screenshots_validation_generation
+        pending_path = str(tmp_path / "new" / "_retail_" / "Screenshots")
+        dialog.screenshots_edit.setText(pending_path)
+        dialog.sync_with_wow_check.toggle()
+        if autosaved:
+            assert dialog.flush_pending_values()
+            assert saved == [old_path]
+        assert not attempt()
+        assert dialog.status_label.text() == settings_mod.SCREENSHOTS_VALIDATION_PENDING_MESSAGE
+        dialog._finish_screenshots_validation(settings_mod._ScreenshotsValidationResult(
+            old_generation, old_path, None,
+        ))
+        assert not attempt()
+        dialog._finish_screenshots_validation(settings_mod._ScreenshotsValidationResult(
+            dialog._screenshots_validation_generation, pending_path, None,
+        ))
+        assert saved == [old_path, pending_path]
+        assert attempt()
+    finally:
+        dialog._cancel_screenshots_validation_process()
+
+
 def test_settings_dialog_path_probe_timeout_is_determinate(
     qtbot,
     tmp_path: Path,

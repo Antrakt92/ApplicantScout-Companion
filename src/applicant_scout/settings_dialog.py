@@ -169,6 +169,7 @@ CLOSE_QUIT_TOOLTIP = "Quit ApplicantScout."
 SETTINGS_QUIT_BLOCKED_MESSAGE = (
     "Settings were not saved. Fix or revert the pending settings change before quitting."
 )
+SETTINGS_SAVE_PENDING_MESSAGE = "Saving changes. Try again when saving finishes."
 UPDATE_BUSY_CLOSE_MESSAGE = "Update is installing. Wait for it to finish before closing."
 CACHE_RESET_BUSY_MESSAGE = (
     "Cache reset is running. Wait for it to finish before closing."
@@ -882,6 +883,7 @@ class SettingsDialog(QDialog):
         clear_cache: SimpleAction | None = None,
         check_updates: UpdateAction | None = None,
         cancel_update: Callable[[], bool] | None = None,
+        settings_apply_idle: Callable[[], bool] | None = None,
         hide_to_tray_on_close: bool = True,
         usage_client: UsageClient | None = None,
         wow_startup_state: Callable[[], str] | None = None,
@@ -906,6 +908,7 @@ class SettingsDialog(QDialog):
         self._clear_cache = clear_cache
         self._check_updates = check_updates
         self._cancel_update = cancel_update
+        self._settings_apply_idle = settings_apply_idle
         self._update_cancel_requested = False
         self._last_values_apply_succeeded = True
         self._last_emitted_values: SettingsValues | None = None
@@ -1962,23 +1965,32 @@ class SettingsDialog(QDialog):
             require_screenshots_ready=require_screenshots_ready
         )
 
-    def prepare_quit(self) -> bool:
-        # Quitting must not drop a user-edited screenshots path before its
-        # probe lands: keep the hard gate only while an explicit save-gate is
-        # outstanding for the current text. Unrelated pending values were
-        # already emitted (M3) and are applied asynchronously, so no disk/AV
-        # stall freezes the GUI here.
-        status_before = self.status_label.text()
+    def flush_before_exit(self) -> bool:
+        # A successful updater handoff can exit without another save. Wait for
+        # an edited folder just as on quit, but never block on a startup probe.
         needs_screenshots_gate = (
             self._screenshots_validation_required_generation
             == self._screenshots_validation_generation
         )
-        if self.flush_pending_values(require_screenshots_ready=needs_screenshots_gate):
+        if not self.flush_pending_values(require_screenshots_ready=needs_screenshots_gate):
+            return False
+        # The flush itself may have just queued a disk write. Its result is
+        # delivered on the GUI thread, so wait for a retry without blocking Qt.
+        if self._settings_apply_idle is not None and not self._settings_apply_idle():
+            self._set_status(SETTINGS_SAVE_PENDING_MESSAGE, busy=True)
+            return False
+        return True
+
+    def prepare_quit(self) -> bool:
+        status_before = self.status_label.text()
+        if self.flush_before_exit():
             return True
         status_after = self.status_label.text()
         if not status_after or (
             status_after == status_before
-            and status_after != SCREENSHOTS_VALIDATION_PENDING_MESSAGE
+            and status_after not in (
+                SCREENSHOTS_VALIDATION_PENDING_MESSAGE, SETTINGS_SAVE_PENDING_MESSAGE,
+            )
         ):
             self._set_status(SETTINGS_QUIT_BLOCKED_MESSAGE, error=True)
         return False
@@ -2120,17 +2132,21 @@ class SettingsDialog(QDialog):
         # (credentials/region/metrics) hostage. Emit now with the screenshots
         # path pinned to the last validated one; the pending status stays
         # visible and the full values are re-emitted when the probe finishes.
-        # Explicit submits (quit/accept) keep the hard gate.
-        if not require_screenshots_ready and self._screenshots_save_may_proceed(values):
+        # Quit and installation still require the new path, even if a partial
+        # save can already go ahead.
+        if self._screenshots_save_may_proceed(values):
             ready_path = self._last_ready_screenshots_path
             if ready_path is not None and values.screenshots_path.strip() != ready_path:
                 values = replace(values, screenshots_path=ready_path)
             self._screenshots_validation_waiting_autosave = True
-            self._set_status(error, warning=True)
             self._last_values_apply_succeeded = True
             self._last_emitted_values = values
             self.valuesChanged.emit(values)
-            return self._last_values_apply_succeeded
+            # The save handler can synchronously display "Saving...". This
+            # partial save still leaves the new folder waiting for validation.
+            if self._last_values_apply_succeeded:
+                self._set_status(error, warning=True)
+            return self._last_values_apply_succeeded and not require_screenshots_ready
         self._screenshots_validation_waiting_autosave = True
         self._set_status(error, warning=True)
         self._last_values_apply_succeeded = False
@@ -2904,7 +2920,7 @@ class SettingsDialog(QDialog):
             return
         if not self.update_button.isEnabled():
             return
-        if not self.flush_pending_values():
+        if not self.flush_before_exit():
             return
         check_updates = self._check_updates
         self.updateStarted.emit()
