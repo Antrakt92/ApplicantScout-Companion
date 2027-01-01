@@ -2771,7 +2771,12 @@ class ScreenshotWatcher(QObject):
         try:
             if not all_files:
                 return
-            all_files.sort(key=lambda item: item[1].st_mtime_ns, reverse=True)
+            # Match snapshot_source_order_key before applying the scan budget.
+            # A directory listing has no observation order for same-path replacements.
+            all_files.sort(
+                key=lambda item: (item[1].st_mtime_ns, str(item[0]), item[1].st_size),
+                reverse=True,
+            )
             recent = [item for item in all_files if item[1].st_mtime >= fragment_cutoff]
             historical = [
                 item for item in all_files if item[1].st_mtime < fragment_cutoff

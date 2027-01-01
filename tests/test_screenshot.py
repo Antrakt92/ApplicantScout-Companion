@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from PySide6.QtCore import Qt
@@ -2653,7 +2654,8 @@ def test_decode_qr_symbols_removes_scanline_padding(monkeypatch, width):
     source = QImage(width, height, QImage.Format.Format_Grayscale8)
     expected = bytes(range(width * height))
     stride = source.bytesPerLine()
-    pixels = source.bits()
+    pixels = memoryview(source.bits())
+    assert not pixels.readonly
     pixels[:] = b"\xff" * len(pixels)
     for row in range(height):
         offset = row * stride
@@ -3160,28 +3162,36 @@ def test_fragment_assembler_newer_generation_supersedes_incomplete_old():
     assert outcome.snapshot is not None
 
 
+def _record_watcher_delivery(watcher: ScreenshotWatcher):
+    from applicant_scout import __main__ as main_mod
+
+    applied: list[Snapshot] = []
+    failures: list[tuple[str, str]] = []
+    scheduled: list[Callable[[], None]] = []
+    signal_gate = main_mod._WatcherSignalGate()
+    machine = Mock(spec_set=main_mod.StateMachine)
+    machine.apply_snapshot.side_effect = applied.append
+    main_mod._connect_screenshot_watcher(
+        watcher,
+        machine,
+        Mock(spec_set=main_mod.OverlayWindow),
+        lambda path, reason: failures.append((path, reason)),
+        signal_gate=signal_gate,
+        source_gate=main_mod._SnapshotSourceGate(),
+        generation=0,
+        scheduler=scheduled.append,
+    )
+    return applied, failures, scheduled, signal_gate
+
+
 @pytest.mark.parametrize("second_mtime", [900, 1000], ids=["clock-rewind", "equal-mtime"])
 @pytest.mark.parametrize("first_complete", [True, False], ids=["complete-stream", "partial-stream"])
 @pytest.mark.usefixtures("qapp")
 def test_same_stream_newer_fragment_generation_reaches_the_gui(
     tmp_path: Path, second_mtime: int, first_complete: bool,
 ):
-    from applicant_scout import __main__ as main_mod
-
     watcher = ScreenshotWatcher(tmp_path)
-    applied: list[Snapshot] = []
-    failures: list[tuple[str, str]] = []
-    scheduled = []
-    main_mod._connect_screenshot_watcher(
-        watcher,
-        SimpleNamespace(apply_snapshot=applied.append),
-        object(),
-        lambda path, reason: failures.append((path, reason)),
-        signal_gate=main_mod._WatcherSignalGate(),
-        source_gate=main_mod._SnapshotSourceGate(),
-        generation=0,
-        scheduler=scheduled.append,
-    )
+    applied, failures, scheduled, _ = _record_watcher_delivery(watcher)
     watcher.decodeFailed.emit(
         "old-error.jpg", "old decoder error",
         screenshot_mod.SnapshotSource(950, "old-error.jpg", 10),
@@ -3258,27 +3268,12 @@ def test_same_stream_newer_fragment_generation_reaches_the_gui(
 def test_watcher_reports_only_current_fragment_timeout_to_gui(
     tmp_path: Path, scenario: str, expected_failures: int,
 ):
-    from applicant_scout import __main__ as main_mod
-
     clock = _FakeClock()
     timers = _FakeTimerFactory()
     watcher = ScreenshotWatcher(
         tmp_path, fragment_clock=clock, fragment_timer_factory=timers,
     )
-    signal_gate = main_mod._WatcherSignalGate()
-    applied: list[Snapshot] = []
-    failures: list[tuple[str, str]] = []
-    scheduled = []
-    main_mod._connect_screenshot_watcher(
-        watcher,
-        SimpleNamespace(apply_snapshot=applied.append),
-        SimpleNamespace(note_screenshot_cleanup_status=lambda _message: None),
-        lambda path, reason: failures.append((path, reason)),
-        signal_gate=signal_gate,
-        source_gate=main_mod._SnapshotSourceGate(),
-        generation=0,
-        scheduler=scheduled.append,
-    )
+    applied, failures, scheduled, signal_gate = _record_watcher_delivery(watcher)
 
     def submit_fragments(generation: int, mtime: int, *, complete: bool) -> None:
         frames = _wrap_fragments(_large_v9_payload(24), generation=generation)
@@ -5517,6 +5512,46 @@ def test_manual_index_revision_invalidates_prior_no_marker_fingerprints(
     )
 
 
+@pytest.mark.parametrize(
+    ("older", "newer", "budget"),
+    [
+        ("220001", "220002", 2),
+        ("220001", "220002", 1),
+        ("220001_10", "220001_2", 1),
+        ("Z", "a", 1),
+    ],
+)
+def test_backlog_uses_live_source_order_when_timestamps_tie(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, older: str, newer: str, budget: int,
+):
+    # A coarse filesystem clock can put the listing and its clear in one tick.
+    # The live gate compares the original path before size or observation order.
+    listing = tmp_path / f"WoWScrnShot_{older}.jpg"
+    clear = tmp_path / f"WoWScrnShot_{newer}.jpg"
+    listing.write_bytes(b"older listing")
+    clear.write_bytes(b"clear")
+    for path in (listing, clear):
+        os.utime(path, (1000.0, 1000.0))
+    monkeypatch.setattr(screenshot_mod.time, "time", lambda: 1000.0)
+    monkeypatch.setattr(screenshot_mod, "_BACKLOG_CLEANUP_LIMIT", budget)
+    monkeypatch.setattr(
+        screenshot_mod, "_iter_screenshot_candidates", lambda _: iter((listing, clear))
+    )
+    monkeypatch.setattr(screenshot_mod, "_wait_for_stable_size", lambda _: True)
+    monkeypatch.setattr(
+        screenshot_mod, "_decode_screenshot_result",
+        lambda _: screenshot_mod.DecodeResult(Snapshot(listing=None, version=None), True),
+    )
+    watcher = ScreenshotWatcher(tmp_path)
+    seen: list[Snapshot] = []
+    watcher.snapshotReceived.connect(seen.append)
+    watcher._scan_recent_backlog()
+
+    assert [snap.source.file_id for snap in seen if snap.source] == [str(clear)]
+    assert not clear.exists()
+    assert listing.exists() == (budget == 1)
+
+
 def test_backlog_resumes_beyond_unknown_decode_budget(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -6583,6 +6618,7 @@ def test_live_consecutive_incomplete_scans_emit_single_decoder_failing(
     )
     assert len(failures) == 1
     assert failures[0][0] == str(path)
+    assert isinstance(failures[0][1], str)
     assert "decoder keeps failing" in failures[0][1]
 
     # The streak resets after surfacing: the next incomplete starts a new count.
