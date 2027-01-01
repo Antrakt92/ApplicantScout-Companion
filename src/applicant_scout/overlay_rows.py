@@ -251,7 +251,7 @@ def sort_applicants_grouped_with_package_fits(
     group_max: dict[str, int] = {}
     group_fit: dict[str, float] = {}
     group_complete: dict[str, bool] = {}
-    group_evidence: dict[str, tuple[int, int]] = {}
+    group_evidence: dict[str, tuple[int, int, int, int]] = {}
     group_parse: dict[str, float | None] = {}
     group_has_ready: dict[str, bool] = {}
     group_has_provisional: dict[str, bool] = {}
@@ -302,11 +302,15 @@ def sort_applicants_grouped_with_package_fits(
                     candidate_fits[member.applicant_id] = member_fit
             group_fit[raw_aid] = fit.score
             group_complete[raw_aid] = fit.is_complete
+            # Keep timed experience and logged samples separate. A single
+            # well-documented member cannot stand in for the whole group.
             group_evidence[raw_aid] = (
                 min((member.relevant_dungeon_count or member.raid_boss_count
                      for member in fit.member_fits), default=0),
                 min((member.evidence_count or member.raid_kill_count
                      for member in fit.member_fits), default=0),
+                min((member.wcl_dungeon_count for member in fit.member_fits), default=0),
+                min((member.wcl_run_count or 0 for member in fit.member_fits), default=0),
             )
             group_parse[raw_aid] = fit.parse_percentile
 
@@ -315,17 +319,19 @@ def sort_applicants_grouped_with_package_fits(
         group_rio = group_max.get(raw_aid, 0)
         group_score = group_fit.get(raw_aid, 0.0)
         complete = group_complete.get(raw_aid, False)
-        coverage_count, sample_count = group_evidence.get(raw_aid, (0, 0))
         parse_percentile = group_parse.get(raw_aid)
         all_sunk = not group_has_ready.get(raw_aid, False)
         provisional = group_has_provisional.get(raw_aid, False)
         sunk = applicant.fetch_status in _SUNK_STATES
         if use_fit:
+            coverage, samples, logged, runs = group_evidence[raw_aid]
             return (
                 not complete,
                 -int(round(group_score)) if complete else 0,
-                -coverage_count if complete else 0,
-                -sample_count if complete else 0,
+                -coverage if complete else 0,
+                -samples if complete else 0,
+                -logged if complete else 0,
+                -runs if complete else 0,
                 -group_score if complete else 0,
                 provisional if not complete else False,
                 all_sunk if not complete else False,

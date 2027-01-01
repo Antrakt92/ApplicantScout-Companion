@@ -40,7 +40,9 @@ member value. If a sorted column is hidden in Settings, the default order applie
 until that column is shown again.
 
 Before a heading is clicked, applications with a complete target estimate sort
-by Fit. Factual dungeon or raid evidence breaks ties. Incomplete applications
+by Fit. Factual dungeon or raid evidence breaks ties. For equal displayed M+
+estimates with the same timed coverage, more logged dungeons and then more
+known runs take priority over hidden decimals. Incomplete applications
 follow complete estimates. Click a WCL or RIO heading to compare that metric
 instead; no-log players are not automatically demoted below every logged parse.
 Joint applications stay together.

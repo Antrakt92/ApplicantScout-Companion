@@ -11,7 +11,7 @@ from dataclasses import replace
 import pytest
 
 from applicant_scout import scoring
-from applicant_scout.constants import group_id_colour
+from applicant_scout.constants import MPLUS_ENCOUNTERS, group_id_colour
 from applicant_scout.overlay_rows import (
     _SUNK_STATES,
     build_group_markers,
@@ -542,6 +542,25 @@ def test_mplus_same_displayed_fit_sorts_by_observed_coverage_before_hidden_decim
     ):
         sorted_apps = sort_applicants_grouped(applicants, listing)
         assert [a.applicant_id for a in sorted_apps] == ["10:1", "20:1"]
+
+
+@pytest.mark.parametrize(("dungeons", "runs"), [(8, 3), (1, 6)])
+def test_equal_displayed_fit_uses_real_logged_coverage_before_decimals(dungeons, runs):
+    listing = Listing(0, "Mythic+", "", "", key_level=10, category_id=2)
+
+    def applicant(aid, count, samples, percentile):
+        return _app(aid=aid, score=0, dps_breakdown=[
+            dict(name=name, key_level=10, parse_percent=percentile,
+                 median_percent=percentile, run_count=samples)
+            for _, _, name in MPLUS_ENCOUNTERS[:count]
+        ])
+
+    wider = applicant(20, dungeons, runs, 51.6)
+    narrower = applicant(10, 1, 3, 52.4)
+    assert scoring.candidate_fit(wider, listing).display == "52"
+    assert scoring.candidate_fit(narrower, listing).display == "52"
+    for pair in ([wider, narrower], [narrower, wider]):
+        assert sort_applicants_grouped(pair, listing) == [wider, narrower]
 
 
 def test_mplus_mixed_wave_orders_comparable_output_and_keeps_groups():
