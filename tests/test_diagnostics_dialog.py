@@ -17,7 +17,7 @@ class Watcher:
         assert threading.current_thread() is not threading.main_thread()
         return self.alive
 
-    def ensure_running(self):
+    def ensure_running(self) -> bool:
         assert threading.current_thread() is not threading.main_thread()
         self.calls += 1
         self.alive = True
@@ -49,6 +49,27 @@ def test_live_status_and_explicit_repair(qtbot, tmp_path):
     status.clear()
     dialog.show()
     assert "3 members" not in texts(dialog)
+
+
+def test_reopening_does_not_show_verification_from_before_close(qtbot, tmp_path):
+    watcher = Watcher(tmp_path)
+    dialog = DiagnosticsDialog(None, dict, lambda: watcher)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.repair_button.click()
+    qtbot.waitUntil(lambda: "verified" in dialog.message.text())
+    assert "Watching" in texts(dialog)
+    dialog.close()
+
+    watcher.alive = False
+    dialog.show()
+    # The fresh result is delivered by the poll timer, after show() returns.
+    assert "Watching" not in texts(dialog)
+    assert "Readable" not in texts(dialog)
+    assert "verified" not in dialog.message.text()
+    qtbot.waitUntil(lambda: "Stopped" in texts(dialog))
+    assert "Readable" in texts(dialog)
+    assert watcher.calls == 1
 
 
 def test_missing_folder_and_failed_repair_hide_details(qtbot, tmp_path):

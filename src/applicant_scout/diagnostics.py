@@ -140,6 +140,11 @@ class DiagnosticsDialog(QDialog):
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
+        # The same watcher can stop while this dialog is hidden. Invalidate
+        # its displayed readings without duplicating an outstanding probe.
+        if self._watcher is not None:
+            self._folder = self._observer = "Checking…"
+            self.message.setText(_REPAIR_HINT)
         self._update_status()
         if self._pending is not None:
             self._poll.start()
