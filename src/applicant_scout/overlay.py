@@ -6227,12 +6227,8 @@ class OverlayWindow(QMainWindow):
         finally:
             self._syncing_width_limit = False
 
-    def _sync_delegate_and_panel(self) -> None:
-        """Single bookkeeping point for (delegate hover/pin row caches →
-        viewport repaint → panel content). Called from EVERY mutation site
-        (cell entered/clicked/closed, leave, scroll, resize, fetch-done,
-        applicant removed, on_cleared, etc). Avoids drift if any of the
-        three pieces (hover, pin, panel) get out of sync."""
+    def _sync_interaction_rows(self) -> set[int]:
+        """Share row state between immediate click feedback and full refresh."""
         hover_row = self._row_for_id.get(self._hover_id, -1) if self._hover_id else -1
         pinned_row = (
             self._row_for_id.get(self._pinned_id, -1) if self._pinned_id else -1
@@ -6244,6 +6240,10 @@ class OverlayWindow(QMainWindow):
         )
         changed_rows = self._delegate.set_rows(hover_row, pinned_row, keyboard_row)
         self._sync_row_accessible_descriptions()
+        return changed_rows
+
+    def _sync_delegate_and_panel(self) -> None:
+        changed_rows = self._sync_interaction_rows()
         updates_enabled = self.updatesEnabled()
         batch_updates = updates_enabled and self.isVisible()
         if batch_updates:
@@ -6307,18 +6307,7 @@ class OverlayWindow(QMainWindow):
 
         Instant feedback path for clicks: the stripe must move on mousedown
         even though panel content and geometry follow on the next tick."""
-        hover_row = self._row_for_id.get(self._hover_id, -1) if self._hover_id else -1
-        pinned_row = (
-            self._row_for_id.get(self._pinned_id, -1) if self._pinned_id else -1
-        )
-        keyboard_row = (
-            self._row_for_id.get(self._keyboard_id, -1)
-            if self._keyboard_preview_active and self._keyboard_id
-            else -1
-        )
-        changed_rows = self._delegate.set_rows(hover_row, pinned_row, keyboard_row)
-        self._sync_row_accessible_descriptions()
-        self._update_table_interaction_rows(changed_rows)
+        self._update_table_interaction_rows(self._sync_interaction_rows())
 
     def _request_pin_sync(self) -> None:
         if self._pin_sync_pending:
