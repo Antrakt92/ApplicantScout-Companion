@@ -76,11 +76,9 @@ class Applicant:
         repr=False,
         compare=False,
     )
-    rio_transport_profile: Optional[bool] = field(
-        default=None,
-        repr=False,
-        compare=False,
-    )
+    # Fit uses the raw flag to decide whether compact timed counts are valid
+    # even when the local database supplies a separate, unchanged profile.
+    rio_transport_profile: Optional[bool] = field(default=None, repr=False)
     rio_transport_dungeons: Optional[list[dict]] = field(
         default=None,
         repr=False,

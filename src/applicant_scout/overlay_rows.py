@@ -25,13 +25,12 @@ _SUNK_STATES: frozenset[str] = frozenset({"error", "not_found", "restricted"})
 _PROVISIONAL_STATES: frozenset[str] = frozenset({"loading", "pending"})
 
 #: Applicant fields excluded from row render keys. `raid_boss_parses` feeds
-#: only the info-panel raid detail view, never table cells; `rio_transport_*`
-#: are provenance shadows of the displayed RIO fields, not displayed values.
+#: only the info-panel raid detail view. Raw score and dungeon rows have
+#: displayed counterparts, but the raw profile flag independently affects Fit.
 _NON_RENDERED_APPLICANT_FIELDS: frozenset[str] = frozenset(
     {
         "raid_boss_parses",
         "rio_transport_score",
-        "rio_transport_profile",
         "rio_transport_dungeons",
     }
 )

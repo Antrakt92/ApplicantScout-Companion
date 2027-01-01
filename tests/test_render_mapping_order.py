@@ -90,7 +90,7 @@ def test_nested_in_place_evidence_mutation_changes_applicant_key():
     assert after == tuple(
         (field.name, _prior_freeze(getattr(applicant, field.name)))
         for field in fields(applicant)
-        if field.name not in {"raid_boss_parses", "rio_transport_score", "rio_transport_profile", "rio_transport_dungeons"}
+        if field.name not in {"raid_boss_parses", "rio_transport_score", "rio_transport_dungeons"}
     )
 
 

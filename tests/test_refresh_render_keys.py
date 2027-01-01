@@ -14,6 +14,24 @@ from test_info_panel_widget import _app, _listing, _raid_listing
 from test_overlay_fetch_identity import _window
 
 
+def test_package_cache_follows_raw_summary_despite_local_profile():
+    app = _app(applicant_id="42:1")
+    app.mplus_dps_breakdown = []
+    app.rio_profile = True
+    app.rio_best_key = 16
+    app.rio_dungeons = []
+    listing = Listing(0, "Mythic+", "", "", key_level=12, category_id=2)
+    cache = {}
+    for has_summary in (True, False, True):
+        app.rio_transport_profile = has_summary
+        _, _, fits = rows.sort_applicants_grouped_with_package_fits(
+            [app], listing, package_fit_cache=cache
+        )
+        expected = candidate_fit(app, listing)
+        assert expected.is_available == has_summary
+        assert fits[app.applicant_id] == expected
+
+
 def test_actual_refresh_traverses_each_applicant_evidence_once(
     qtbot, tmp_path, monkeypatch
 ):

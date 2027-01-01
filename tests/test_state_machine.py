@@ -1966,6 +1966,24 @@ def test_name_change_at_same_composite_key_wipes_wcl_data():
     assert events == [("removed", "42:1"), ("added", "42:1")]
 
 
+def test_local_profile_does_not_mask_a_change_in_transport_evidence():
+    state = AppState()
+    state.player = WoWPlayer(region_id=3, full_name="Host-RealmA")
+    sm = StateMachine(state, rio_reader=_ScoreOnlyRioReader(3000))
+    updates = []
+    sm.applicantUpdated.connect(lambda app: updates.append(app.rio_transport_profile))
+    for has_summary in (True, True, False, False, True):
+        sm.apply_snapshot(Snapshot(
+            listing=_listing(),
+            version=None,
+            applicants=[_decoded(
+                42, 1, "Scout-RealmA", rio_profile=has_summary, rio_best_key=16,
+            )],
+        ))
+        assert state.applicants["42:1"].rio_profile is True
+    assert updates == [False, True]
+
+
 def test_explicit_default_realm_does_not_replace_same_character_slot():
     state = AppState()
     state.player = WoWPlayer(region_id=3, full_name="Host-RealmA")
