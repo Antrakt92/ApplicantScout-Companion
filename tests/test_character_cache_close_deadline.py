@@ -26,6 +26,17 @@ def _join_owner(cache):
         assert not worker.is_alive()
 
 
+def _expire_on_release(monkeypatch, release):
+    # Pin the expiry to the operation under test. On a busy machine the OS
+    # can otherwise spend the entire 50 ms budget scheduling the worker.
+    # Thread.join and all Event.wait bounds still use the real clock.
+    clock = SimpleNamespace(
+        time=wcl.time.time,
+        monotonic=lambda: 1.0 if release.is_set() else 0.0,
+    )
+    monkeypatch.setattr(wcl, "time", clock)
+
+
 def test_runtime_close_bounds_native_write_and_releases_downstream_client(tmp_path, monkeypatch):
     cache = _cache(tmp_path)
     assert _put(cache)
@@ -91,6 +102,7 @@ def test_timed_out_failure_attempts_are_counted_across_close_owners(tmp_path, mo
     cache = _cache(tmp_path)
     assert _put(cache)
     entered, release, done = Event(), Event(), Event()
+    _expire_on_release(monkeypatch, release)
     calls = []
 
     def fail(*_args, **_kwargs):
@@ -162,19 +174,23 @@ def test_thread_start_failure_keeps_pending_work_recoverable(tmp_path, monkeypat
     assert calls == [True]
 
 
-def test_serialization_expiry_does_not_start_native_io_or_consume_attempt(tmp_path, monkeypatch):
+@pytest.mark.parametrize("stall_at", ["_finish_close", "_encode_snapshot"])
+def test_serialization_expiry_does_not_start_native_io_or_consume_attempt(
+    tmp_path, monkeypatch, stall_at,
+):
     cache = _cache(tmp_path)
     assert _put(cache)
     entered, release, done = Event(), Event(), Event()
+    _expire_on_release(monkeypatch, release)
     calls = []
-    original = cache._encode_snapshot
+    original = getattr(cache, stall_at)
 
-    def blocked(snapshot):
+    def blocked(value):
         entered.set()
         assert release.wait(3)
-        return original(snapshot)
+        return original(value)
 
-    monkeypatch.setattr(cache, "_encode_snapshot", blocked)
+    monkeypatch.setattr(cache, stall_at, blocked)
     monkeypatch.setattr(wcl, "atomic_write_text", lambda *_a, **_kw: calls.append(True))
     caller = Thread(target=lambda: (cache.close(), done.set()), daemon=True)
     try:
